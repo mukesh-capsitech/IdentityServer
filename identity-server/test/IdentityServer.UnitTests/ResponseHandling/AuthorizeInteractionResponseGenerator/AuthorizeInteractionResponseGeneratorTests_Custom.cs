@@ -18,32 +18,32 @@ public class CustomAuthorizeInteractionResponseGenerator : Duende.IdentityServer
 {
     public CustomAuthorizeInteractionResponseGenerator(
         IdentityServerOptions options,
-        IClock clock,
+        TimeProvider timeProvider,
         ILogger<Duende.IdentityServer.ResponseHandling.AuthorizeInteractionResponseGenerator> logger,
         IConsentService consent,
-        IProfileService profile) : base(options, clock, logger, consent, profile)
+        IProfileService profile) : base(options, timeProvider, logger, consent, profile)
     {
     }
 
     public InteractionResponse ProcessLoginResponse { get; set; }
-    protected internal override Task<InteractionResponse> ProcessLoginAsync(ValidatedAuthorizeRequest request)
+    protected internal override Task<InteractionResponse> ProcessLoginAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         if (ProcessLoginResponse != null)
         {
             return Task.FromResult(ProcessLoginResponse);
         }
 
-        return base.ProcessLoginAsync(request);
+        return base.ProcessLoginAsync(request, ct);
     }
 
     public InteractionResponse ProcessConsentResponse { get; set; }
-    protected internal override Task<InteractionResponse> ProcessConsentAsync(ValidatedAuthorizeRequest request, ConsentResponse consent = null)
+    protected internal override Task<InteractionResponse> ProcessConsentAsync(ValidatedAuthorizeRequest request, ConsentResponse consent, Ct ct)
     {
         if (ProcessConsentResponse != null)
         {
             return Task.FromResult(ProcessConsentResponse);
         }
-        return base.ProcessConsentAsync(request, consent);
+        return base.ProcessConsentAsync(request, consent, ct);
     }
 }
 
@@ -52,11 +52,12 @@ public class AuthorizeInteractionResponseGeneratorTests_Custom
     private IdentityServerOptions _options = new IdentityServerOptions();
     private CustomAuthorizeInteractionResponseGenerator _subject;
     private MockConsentService _mockConsentService = new MockConsentService();
-    private StubClock _clock = new StubClock();
+    private FakeTimeProvider _timeProvider = new FakeTimeProvider();
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
 
     public AuthorizeInteractionResponseGeneratorTests_Custom() => _subject = new CustomAuthorizeInteractionResponseGenerator(
             _options,
-            _clock,
+            _timeProvider,
             TestLogger.Create<Duende.IdentityServer.ResponseHandling.AuthorizeInteractionResponseGenerator>(),
             _mockConsentService,
             new MockProfileService());
@@ -82,7 +83,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Custom
             RedirectUrl = "/custom"
         };
 
-        var result = await _subject.ProcessInteractionAsync(request);
+        var result = await _subject.ProcessInteractionAsync(request, null, _ct);
 
         result.IsRedirect.ShouldBeTrue();
         result.RedirectUrl.ShouldBe("/custom");
@@ -109,7 +110,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Custom
             IsLogin = true
         };
 
-        var result = await _subject.ProcessInteractionAsync(request);
+        var result = await _subject.ProcessInteractionAsync(request, null, _ct);
 
         result.IsError.ShouldBeTrue();
         result.Error.ShouldBe("login_required");
@@ -136,7 +137,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Custom
             RedirectUrl = "/custom"
         };
 
-        var result = await _subject.ProcessInteractionAsync(request);
+        var result = await _subject.ProcessInteractionAsync(request, null, _ct);
 
         result.IsError.ShouldBeTrue();
         result.Error.ShouldBe("interaction_required");
@@ -164,7 +165,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Custom
             IsConsent = true
         };
 
-        var result = await _subject.ProcessInteractionAsync(request);
+        var result = await _subject.ProcessInteractionAsync(request, null, _ct);
 
         result.IsError.ShouldBeTrue();
         result.Error.ShouldBe("consent_required");

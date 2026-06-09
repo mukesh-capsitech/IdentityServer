@@ -25,6 +25,7 @@ public class PrivateKeyJwtSecretValidation
     private readonly ISecretValidator _validator;
     private readonly IClientStore _clients;
     private readonly IdentityServerOptions _options;
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
 
     public PrivateKeyJwtSecretValidation()
     {
@@ -99,7 +100,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Certificate_X5t_Only_Requires_Full_Certificate()
     {
         var clientId = "certificate_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId);
         var secret = new ParsedSecret
@@ -109,7 +110,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -118,7 +119,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Certificate_Thumbprint()
     {
         var clientId = "certificate_invalid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var secret = new ParsedSecret
         {
@@ -127,7 +128,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -136,7 +137,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Valid_Certificate_Base64()
     {
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var secret = new ParsedSecret
         {
@@ -145,7 +146,27 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
+
+        result.Success.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Valid_Certificate_Base64_strict_mode()
+    {
+        _options.StrictClientAssertionAudienceValidation = true;
+
+        var clientId = "certificate_base64_valid";
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
+
+        var secret = new ParsedSecret
+        {
+            Id = clientId,
+            Credential = new JwtSecurityTokenHandler().WriteToken(CreateToken(clientId, typ: Typ.ClientAuthentication)),
+            Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
+        };
+
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeTrue();
     }
@@ -163,10 +184,10 @@ public class PrivateKeyJwtSecretValidation
     [InlineData("https://idsrv.com/connect/par", Typ.JWT)]
     public async Task Strict_audience_disabled_and_no_typ_header_or_JWT_typ_header_allows_legacy_aud_values(string aud, Typ typ)
     {
-        _options.Preview.StrictClientAssertionAudienceValidation = false;
+        _options.StrictClientAssertionAudienceValidation = false;
 
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var secret = new ParsedSecret
         {
@@ -175,7 +196,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeTrue();
     }
@@ -189,10 +210,10 @@ public class PrivateKeyJwtSecretValidation
     [InlineData("https://idsrv.com/connect/par", false)]
     public async Task Strict_audience_from_options_validates_audience(string aud, bool expectSuccess)
     {
-        _options.Preview.StrictClientAssertionAudienceValidation = true;
+        _options.StrictClientAssertionAudienceValidation = true;
 
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var secret = new ParsedSecret
         {
@@ -201,7 +222,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBe(expectSuccess, result.Error);
     }
@@ -215,10 +236,10 @@ public class PrivateKeyJwtSecretValidation
     [InlineData("https://idsrv.com/connect/par", false)]
     public async Task Strict_audience_from_typ_header_validates_audience(string aud, bool expectSuccess)
     {
-        _options.Preview.StrictClientAssertionAudienceValidation = false;
+        _options.StrictClientAssertionAudienceValidation = false;
 
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var secret = new ParsedSecret
         {
@@ -227,27 +248,27 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBe(expectSuccess, result.Error);
     }
 
     [Theory]
-    [InlineData(Typ.ClientAuthentication, true, false)]
-    [InlineData(Typ.ClientAuthentication, false, false)]
+    [InlineData(Typ.ClientAuthentication, true, true)]
+    [InlineData(Typ.ClientAuthentication, false, true)]
     [InlineData(Typ.None, true, false)]
     [InlineData(Typ.None, false, true)]
     [InlineData(Typ.JWT, true, false)]
     [InlineData(Typ.JWT, false, true)]
-    public async Task Strict_audience_does_not_allow_single_valued_arrays(Typ typ, bool setStrictOption, bool expectedResult)
+    public async Task Strict_audience_allows_single_valued_arrays(Typ typ, bool setStrictOption, bool expectedResult)
     {
-        _options.Preview.StrictClientAssertionAudienceValidation = setStrictOption;
+        _options.StrictClientAssertionAudienceValidation = setStrictOption;
 
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
         var token = new JwtSecurityTokenHandler().WriteToken(CreateToken(
             clientId,
-            audiences: ["https://idsrv.com/connect/token"],
+            audiences: ["https://idsrv.com"],
             typ: typ));
 
         var secret = new ParsedSecret
@@ -257,7 +278,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBe(expectedResult);
     }
@@ -271,10 +292,10 @@ public class PrivateKeyJwtSecretValidation
     [InlineData(Typ.JWT, false, true)]
     public async Task Strict_audience_does_not_allow_multi_valued_arrays(Typ typ, bool setStrictOption, bool expectedResult)
     {
-        _options.Preview.StrictClientAssertionAudienceValidation = setStrictOption;
+        _options.StrictClientAssertionAudienceValidation = setStrictOption;
 
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
         var token = new JwtSecurityTokenHandler().WriteToken(CreateToken(
             clientId,
             audiences: ["https://idsrv.com", "https://idsrv.com/"],
@@ -287,7 +308,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBe(expectedResult);
     }
@@ -301,10 +322,10 @@ public class PrivateKeyJwtSecretValidation
     [InlineData(Typ.JWT, false, true)]
     public async Task Strict_audience_only_allows_correct_type(Typ typ, bool enforceStrict, bool expectedResult)
     {
-        _options.Preview.StrictClientAssertionAudienceValidation = enforceStrict;
+        _options.StrictClientAssertionAudienceValidation = enforceStrict;
 
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
         var token = new JwtSecurityTokenHandler().WriteToken(CreateToken(clientId, typ: typ));
 
         var secret = new ParsedSecret
@@ -314,7 +335,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
         result.Success.ShouldBe(expectedResult);
     }
 
@@ -322,7 +343,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Replay()
     {
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
         var token = new JwtSecurityTokenHandler().WriteToken(CreateToken(clientId));
         var secret = new ParsedSecret
         {
@@ -331,10 +352,10 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
         result.Success.ShouldBeTrue();
 
-        result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
         result.Success.ShouldBeFalse();
     }
 
@@ -342,7 +363,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Certificate_Base64()
     {
         var clientId = "certificate_base64_invalid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var secret = new ParsedSecret
         {
@@ -351,7 +372,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -360,7 +381,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Issuer()
     {
         var clientId = "certificate_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId);
         token.Payload.Remove(JwtClaimTypes.Issuer);
@@ -372,7 +393,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -381,7 +402,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Subject()
     {
         var clientId = "certificate_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId);
         token.Payload.Remove(JwtClaimTypes.Subject);
@@ -393,7 +414,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -402,7 +423,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Expired_Token()
     {
         var clientId = "certificate_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId, nowOverride: DateTime.UtcNow.AddHours(-1));
         var secret = new ParsedSecret
@@ -412,7 +433,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -421,7 +442,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Unsigned_Token()
     {
         var clientId = "certificate_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId);
         token.Header.Remove("alg");
@@ -433,7 +454,7 @@ public class PrivateKeyJwtSecretValidation
             Type = IdentityServerConstants.ParsedSecretTypes.JwtBearer
         };
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -442,7 +463,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Invalid_Not_Yet_Valid_Token()
     {
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId, nowOverride: DateTime.UtcNow.AddSeconds(30));
         var secret = new ParsedSecret
@@ -454,7 +475,7 @@ public class PrivateKeyJwtSecretValidation
 
         _options.JwtValidationClockSkew = TimeSpan.FromSeconds(5);
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }
@@ -463,7 +484,7 @@ public class PrivateKeyJwtSecretValidation
     public async Task Signing_Algorithm_Not_Allowed_By_Configuration()
     {
         var clientId = "certificate_base64_valid";
-        var client = await _clients.FindEnabledClientByIdAsync(clientId);
+        var client = await _clients.FindEnabledClientByIdAsync(clientId, _ct);
 
         var token = CreateToken(clientId);
         var secret = new ParsedSecret
@@ -475,7 +496,7 @@ public class PrivateKeyJwtSecretValidation
 
         _options.SupportedClientAssertionSigningAlgorithms = ["Test"];
 
-        var result = await _validator.ValidateAsync(client.ClientSecrets, secret);
+        var result = await _validator.ValidateAsync(client.ClientSecrets, secret, _ct);
 
         result.Success.ShouldBeFalse();
     }

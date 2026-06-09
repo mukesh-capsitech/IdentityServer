@@ -3,11 +3,9 @@
 
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Xunit.Abstractions;
-
 namespace Duende.Bff.Tests.TestInfra;
 
-public class TestInfraTests(ITestOutputHelper output) : BffTestBase(output)
+public class TestInfraTests : BffTestBase
 {
     [Fact]
     public async Task Can_login_to_identity_server()
@@ -15,7 +13,7 @@ public class TestInfraTests(ITestOutputHelper output) : BffTestBase(output)
         await InitializeAsync();
         var client = Internet.BuildHttpClient(IdentityServer.Url());
 
-        await client.GetAsync("/account/login")
+        _ = await client.GetAsync("/account/login")
             .CheckHttpStatusCode();
     }
 
@@ -26,12 +24,12 @@ public class TestInfraTests(ITestOutputHelper output) : BffTestBase(output)
 
         await InitializeAsync();
         var client = Internet.BuildHttpClient(Bff.Url());
-        await client.GetAsync("/bff/login")
+        _ = await client.GetAsync("/bff/login")
             .CheckHttpStatusCode();
     }
 
     private void AddManualOidcFlow(IServiceCollection services) =>
-        services.AddAuthentication(options =>
+        _ = services.AddAuthentication(options =>
             {
                 options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
                 options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
@@ -72,7 +70,7 @@ public class TestInfraTests(ITestOutputHelper output) : BffTestBase(output)
     {
         Bff.OnConfigureApp += app =>
         {
-            app.MapGet("/api/test", async context =>
+            _ = app.MapGet("/api/test", async context =>
             {
                 context.Response.StatusCode = 200;
                 await context.Response.WriteAsync("Hello World");
@@ -83,7 +81,7 @@ public class TestInfraTests(ITestOutputHelper output) : BffTestBase(output)
 
         var client = Internet.BuildHttpClient(Bff.Url());
 
-        await client.GetAsync("/api/test")
+        _ = await client.GetAsync("/api/test")
             .CheckHttpStatusCode();
     }
 

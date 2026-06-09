@@ -17,6 +17,7 @@ public interface IClientSecretValidator
     /// Tries to authenticate a client based on the incoming request
     /// </summary>
     /// <param name="context">The context.</param>
-    /// <returns></returns>
-    Task<ClientSecretValidationResult> ValidateAsync(HttpContext context);
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A <see cref="ClientSecretValidationResult"/> representing the outcome of client authentication.</returns>
+    Task<ClientSecretValidationResult> ValidateAsync(HttpContext context, Ct ct);
 }

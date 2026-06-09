@@ -22,6 +22,11 @@ internal static class EndpointOptionsExtensions
         IdentityServerConstants.EndpointNames.UserInfo => options.EnableUserInfoEndpoint,
         IdentityServerConstants.EndpointNames.PushedAuthorization => options.EnablePushedAuthorizationEndpoint,
         IdentityServerConstants.EndpointNames.BackchannelAuthentication => options.EnableBackchannelAuthenticationEndpoint,
+        IdentityServerConstants.EndpointNames.SamlMetadata => options.EnableSamlMetadataEndpoint,
+        IdentityServerConstants.EndpointNames.SamlSingleSignOnService => options.EnableSamlSigninEndpoint,
+        IdentityServerConstants.EndpointNames.SamlSingleSignOnCallback => options.EnableSamlSigninCallbackEndpoint,
+        IdentityServerConstants.EndpointNames.SamlSingleLogoutService => options.EnableSamlLogoutEndpoint,
+        IdentityServerConstants.EndpointNames.SamlSingleLogoutCallback => options.EnableSamlLogoutCallbackEndpoint,
         _ => true
     };
 }

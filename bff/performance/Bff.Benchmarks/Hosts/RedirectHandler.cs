@@ -12,7 +12,7 @@ internal class RedirectHandler() : DelegatingHandler
     public bool AutoFollowRedirects { get; set; } = true;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-        CT ct)
+        Ct ct)
     {
         var originalUri = request.RequestUri;
 
@@ -25,7 +25,7 @@ internal class RedirectHandler() : DelegatingHandler
                 return response;
             }
 
-            if (response.StatusCode == HttpStatusCode.Found && response.Headers.Location != null)
+            if (response.StatusCode is HttpStatusCode.Found or HttpStatusCode.SeeOther && response.Headers.Location != null)
             {
                 var newUri = response.Headers.Location;
                 if (!newUri.IsAbsoluteUri)

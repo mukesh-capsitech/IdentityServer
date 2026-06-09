@@ -5,11 +5,14 @@ using Duende.Bff.AccessTokenManagement;
 using Duende.IdentityModel;
 using Duende.IdentityModel.Client;
 
+// TODO: remove pragma?
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Bff;
+#pragma warning restore IDE0130
 
 public class ImpersonationAccessTokenRetriever(IAccessTokenRetriever inner) : IAccessTokenRetriever
 {
-    public async Task<AccessTokenResult> GetAccessTokenAsync(AccessTokenRetrievalContext context, CancellationToken ct = default)
+    public async Task<AccessTokenResult> GetAccessTokenAsync(AccessTokenRetrievalContext context, Ct ct = default)
     {
         var result = await inner.GetAccessTokenAsync(context, ct);
 

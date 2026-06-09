@@ -44,11 +44,10 @@ internal class PushedAuthorizationRequestValidator(
     IMtlsEndpointGenerator mtlsEndpointGenerator,
     ILogger<PushedAuthorizationRequestValidator> logger) : IPushedAuthorizationRequestValidator
 {
-    public async Task<PushedAuthorizationValidationResult> ValidateAsync(PushedAuthorizationRequestValidationContext context)
+    public async Task<PushedAuthorizationValidationResult> ValidateAsync(PushedAuthorizationRequestValidationContext context, Ct ct)
     {
         // Licensing
-        licenseUsage.FeatureUsed(LicenseFeature.PAR);
-        IdentityServerLicenseValidator.Instance.ValidatePar();
+        licenseUsage.ParUsed();
 
         // -- Request URI validation --
         var validatedRequest = await ValidateRequestUriAsync(context);
@@ -87,7 +86,7 @@ internal class PushedAuthorizationRequestValidator(
 
             // validate proof token
             var parUrl = context.ClientCertificate == null ? serverUrls.BaseUrl.EnsureTrailingSlash() + ProtocolRoutePaths.PushedAuthorization : mtlsEndpointGenerator.GetMtlsEndpointPath(ProtocolRoutePaths.PushedAuthorization);
-            var dpopContext = new DPoPProofValidatonContext
+            var dpopContext = new DPoPProofValidationContext
             {
                 ProofToken = context.DPoPProofToken,
                 ExpirationValidationMode = context.Client.DPoPValidationMode,
@@ -96,7 +95,7 @@ internal class PushedAuthorizationRequestValidator(
                 Method = "POST",
                 Url = parUrl
             };
-            var dpopValidationResult = await dpopProofValidator.ValidateAsync(dpopContext);
+            var dpopValidationResult = await dpopProofValidator.ValidateAsync(dpopContext, ct);
             if (dpopValidationResult.ServerIssuedNonce != null)
             {
                 return PushedAuthorizationValidationResult.CreateServerNonceResult(dpopValidationResult.ServerIssuedNonce);
@@ -131,7 +130,7 @@ internal class PushedAuthorizationRequestValidator(
         }
 
         // -- Authorization Parameter Validation --
-        var authorizeRequestValidation = await authorizeRequestValidator.ValidateAsync(context.RequestParameters,
+        var authorizeRequestValidation = await authorizeRequestValidator.ValidateAsync(context.RequestParameters, ct,
             authorizeRequestType: AuthorizeRequestType.PushedAuthorization);
         if (authorizeRequestValidation.IsError)
         {

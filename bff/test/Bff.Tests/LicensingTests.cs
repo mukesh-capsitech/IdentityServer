@@ -3,11 +3,9 @@
 
 using Duende.Bff.Licensing;
 using Duende.Bff.Tests.TestInfra;
-using Xunit.Abstractions;
-
 namespace Duende.Bff.Tests;
 
-public class LicensingTests(ITestOutputHelper output) : BffTestBase(output)
+public class LicensingTests : BffTestBase
 {
     [Fact]
     public async Task Given_no_license_then_error_log()
@@ -46,7 +44,7 @@ public class LicensingTests(ITestOutputHelper output) : BffTestBase(output)
         {
             var subjectId = Guid.NewGuid().ToString();
             await Bff.BrowserClient.CreateIdentityServerSessionCookieAsync(IdentityServer, subjectId);
-            await Bff.BrowserClient.Login();
+            _ = await Bff.BrowserClient.Login();
         }
 
         var bffLogMessages = Context.LogMessages.ToString().Split(Environment.NewLine).Where(x => x.StartsWith("bff"))
@@ -72,7 +70,7 @@ public class LicensingTests(ITestOutputHelper output) : BffTestBase(output)
         {
             var subjectId = Guid.NewGuid().ToString();
             await Bff.BrowserClient.CreateIdentityServerSessionCookieAsync(IdentityServer, subjectId);
-            await Bff.BrowserClient.Login();
+            _ = await Bff.BrowserClient.Login();
         }
 
         var bffLogMessages = Context.LogMessages.ToString().Split(Environment.NewLine).Where(x => x.StartsWith("bff"))
@@ -93,7 +91,7 @@ public class LicensingTests(ITestOutputHelper output) : BffTestBase(output)
         {
             var subjectId = Guid.NewGuid().ToString();
             await Bff.BrowserClient.CreateIdentityServerSessionCookieAsync(IdentityServer, subjectId);
-            await Bff.BrowserClient.Login();
+            _ = await Bff.BrowserClient.Login();
         }
 
         var bffLogMessages = Context.LogMessages.ToString().Split(Environment.NewLine).Where(x => x.StartsWith("bff"))

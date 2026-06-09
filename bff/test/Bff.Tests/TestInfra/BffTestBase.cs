@@ -5,8 +5,6 @@ using System.Security.Claims;
 using Duende.Bff.DynamicFrontends;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Xunit.Abstractions;
-
 namespace Duende.Bff.Tests.TestInfra;
 
 public abstract class BffTestBase : IAsyncDisposable
@@ -22,9 +20,9 @@ public abstract class BffTestBase : IAsyncDisposable
     private readonly List<BffFrontend> _frontendBuffer = new();
 
 
-    protected BffTestBase(ITestOutputHelper output)
+    protected BffTestBase()
     {
-        Context = new TestHostContext(output);
+        Context = new TestHostContext(TestContext.Current.TestOutputHelper!);
 
         IdentityServer = new IdentityServerTestHost(Context);
         The = Context.The;
@@ -42,7 +40,7 @@ public abstract class BffTestBase : IAsyncDisposable
         Api = new ApiHost(Context, IdentityServer);
         Bff = new BffTestHost(Context, IdentityServer);
         Cdn = new CdnHost(Context);
-        IdentityServer.AddClient(DefaultOidcClient.ClientId, Bff.Url());
+        _ = IdentityServer.AddClient(DefaultOidcClient.ClientId, Bff.Url());
         Some = Context.Some;
     }
 
@@ -79,11 +77,11 @@ public abstract class BffTestBase : IAsyncDisposable
         }
         else if (setup == BffSetupType.V4Bff)
         {
-            IdentityServer.AddClient(The.ClientId, Bff.Url());
+            _ = IdentityServer.AddClient(The.ClientId, Bff.Url());
             Bff.OnConfigureBff += bff =>
             {
-                bff.ConfigureOpenIdConnect(openIdConfiguration);
-                bff.ConfigureCookies(options =>
+                _ = bff.ConfigureOpenIdConnect(openIdConfiguration);
+                _ = bff.ConfigureCookies(options =>
                 {
                     configureCookie?.Invoke(options);
                 });
@@ -92,11 +90,11 @@ public abstract class BffTestBase : IAsyncDisposable
         else if (setup == BffSetupType.ManuallyConfiguredBff)
         {
             // Old style setup. Explicitly configuring the authentication including cookie, and openid connect
-            IdentityServer.AddClient(The.ClientId, Bff.Url());
+            _ = IdentityServer.AddClient(The.ClientId, Bff.Url());
 
             Bff.OnConfigureServices += services =>
             {
-                services.AddAuthentication(options =>
+                _ = services.AddAuthentication(options =>
                     {
                         options.DefaultScheme = "cookie";
                         options.DefaultChallengeScheme = "oidc";
@@ -131,7 +129,7 @@ public abstract class BffTestBase : IAsyncDisposable
     protected IdentityServerTestHost IdentityServer { get; }
     protected SimulatedInternet Internet => Context.Internet;
 
-    public virtual async Task InitializeAsync()
+    public virtual async ValueTask InitializeAsync()
     {
         if (_initialized)
         {
@@ -177,7 +175,7 @@ public abstract class BffTestBase : IAsyncDisposable
         GC.SuppressFinalize(this);
     }
 
-    public async Task DisposeAsync() => await ((IAsyncDisposable)this).DisposeAsync();
+    public async ValueTask DisposeAsync() => await ((IAsyncDisposable)this).DisposeAsync();
 
     protected void AddOrUpdateFrontend(BffFrontend frontend)
     {
@@ -193,7 +191,7 @@ public abstract class BffTestBase : IAsyncDisposable
         {
             baseUris.Add(ToUri(frontend.MatchingCriteria.MatchingHostHeader));
         }
-        IdentityServer.AddClientFor(frontend, baseUris);
+        _ = IdentityServer.AddClientFor(frontend, baseUris);
     }
 
     public Uri ToUri(HostHeaderValue value) => new UriBuilder
@@ -253,4 +251,3 @@ public abstract class BffTestBase : IAsyncDisposable
 
     protected void AdvanceClock(TimeSpan by) => The.Clock.SetUtcNow(The.Clock.GetUtcNow().Add(by));
 }
-

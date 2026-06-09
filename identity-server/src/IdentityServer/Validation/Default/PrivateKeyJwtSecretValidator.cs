@@ -48,11 +48,13 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
     /// </summary>
     /// <param name="secrets">The stored secrets.</param>
     /// <param name="parsedSecret">The received secret.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns>
     /// A validation result
     /// </returns>
     /// <exception cref="System.ArgumentException">ParsedSecret.Credential is not a JWT token</exception>
-    public async Task<SecretValidationResult> ValidateAsync(IEnumerable<Secret> secrets, ParsedSecret parsedSecret)
+    /// <inheritdoc/>
+    public async Task<SecretValidationResult> ValidateAsync(IEnumerable<Secret> secrets, ParsedSecret parsedSecret, Ct ct)
     {
         var fail = new SecretValidationResult { Success = false };
         var success = new SecretValidationResult { Success = true };
@@ -85,8 +87,25 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
             return fail;
         }
 
+        var tokenValidationParameters = new TokenValidationParameters
+        {
+            IssuerSigningKeys = trustedKeys,
+            ValidateIssuerSigningKey = true,
+
+            ValidIssuer = parsedSecret.Id,
+            ValidateIssuer = true,
+
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+
+            ClockSkew = _options.JwtValidationClockSkew,
+            ValidAlgorithms = _options.SupportedClientAssertionSigningAlgorithms
+        };
+
+        var issuer = await _issuerNameService.GetCurrentAsync(ct);
+
         // Decide whether to enforce strict audience validation or not.
-        var enforceStrictAud = _options.Preview.StrictClientAssertionAudienceValidation;
+        var enforceStrictAud = _options.StrictClientAssertionAudienceValidation;
 
         try
         {
@@ -109,27 +128,11 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
             return fail;
         }
 
-        var tokenValidationParameters = new TokenValidationParameters
-        {
-            IssuerSigningKeys = trustedKeys,
-            ValidateIssuerSigningKey = true,
-
-            ValidIssuer = parsedSecret.Id,
-            ValidateIssuer = true,
-
-            RequireSignedTokens = true,
-            RequireExpirationTime = true,
-
-            ClockSkew = _options.JwtValidationClockSkew,
-            ValidAlgorithms = _options.SupportedClientAssertionSigningAlgorithms
-        };
-
-        var issuer = await _issuerNameService.GetCurrentAsync();
-
         if (enforceStrictAud)
         {
-            // New strict audience validation requires that the audience be the issuer identifier, disallows multiple
-            // audiences in an array, and even disallows wrapping even a single audience in an array
+            // Strict audience validation requires that the audience be the issuer identifier as the sole audience
+            // value, per draft-ietf-oauth-rfc7523bis. A single-element array is permitted, but multi-element arrays
+            // are rejected.
             tokenValidationParameters.AudienceValidator = (audiences, token, parameters) =>
             {
                 // There isn't a particularly nice way to distinguish between a claim that is a single string wrapped in
@@ -137,8 +140,12 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
                 // collection both convert that into a string valued claim. However, GetPayloadValue<object> does not do
                 // any type inferencing, so we can call that, and then check if the result is actually a string
                 var audValue = ((JsonWebToken)token).GetPayloadValue<object>("aud");
-                return audValue is string audString &&
-                       AudiencesMatch(audString, issuer);
+                return audValue switch
+                {
+                    string audString => AudiencesMatch(audString, issuer),
+                    List<string> { Count: 1 } audList => AudiencesMatch(audList[0], issuer),
+                    _ => false
+                };
             };
 
             // Strict audience validation requires that the token type be "client-authentication+jwt"
@@ -153,14 +160,13 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
                 // token endpoint URL
                 string.Concat(_urls.BaseUrl.EnsureTrailingSlash(), ProtocolRoutePaths.Token),
                 // issuer URL + token (legacy support)
-                string.Concat((await _issuerNameService.GetCurrentAsync()).EnsureTrailingSlash(), ProtocolRoutePaths.Token),
+                string.Concat(issuer.EnsureTrailingSlash(), ProtocolRoutePaths.Token),
                 // issuer URL
                 issuer,
                 // CIBA endpoint: https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#auth_request
                 string.Concat(_urls.BaseUrl.EnsureTrailingSlash(), ProtocolRoutePaths.BackchannelAuthentication),
                 // PAR endpoint: https://datatracker.ietf.org/doc/html/rfc9126#name-request
                 string.Concat(_urls.BaseUrl.EnsureTrailingSlash(), ProtocolRoutePaths.PushedAuthorization),
-
             }.Distinct();
         }
 
@@ -193,14 +199,14 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
             return fail;
         }
 
-        if (await _replayCache.ExistsAsync(Purpose, jti))
+        if (await _replayCache.ExistsAsync(Purpose, jti, ct))
         {
             _logger.LogError("jti is found in replay cache. Possible replay attack.");
             return fail;
         }
         else
         {
-            await _replayCache.AddAsync(Purpose, jti, exp.AddMinutes(5));
+            await _replayCache.AddAsync(Purpose, jti, exp.AddMinutes(5), ct);
         }
 
         return success;

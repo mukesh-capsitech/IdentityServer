@@ -6,6 +6,7 @@ using System.Security.Claims;
 using Duende.IdentityModel;
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Extensions;
+using Duende.IdentityServer.Saml.Models;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -34,9 +35,9 @@ public class DefaultUserSession : IUserSession
     protected readonly IdentityServerOptions Options;
 
     /// <summary>
-    /// The clock
+    /// The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// The server URL service.
@@ -96,21 +97,21 @@ public class DefaultUserSession : IUserSession
     /// <param name="httpContextAccessor">The HTTP context accessor.</param>
     /// <param name="handlers">The handlers.</param>
     /// <param name="options">The options.</param>
-    /// <param name="clock">The clock.</param>
+    /// <param name="timeProvider">The time provider.</param>
     /// <param name="urls"></param>
     /// <param name="logger">The logger.</param>
     public DefaultUserSession(
         IHttpContextAccessor httpContextAccessor,
         IAuthenticationHandlerProvider handlers,
         IdentityServerOptions options,
-        IClock clock,
+        TimeProvider timeProvider,
         IServerUrls urls,
         ILogger<IUserSession> logger)
     {
         HttpContextAccessor = httpContextAccessor;
         Handlers = handlers;
         Options = options;
-        Clock = clock;
+        TimeProvider = timeProvider;
         Urls = urls;
         Logger = logger;
     }
@@ -154,23 +155,24 @@ public class DefaultUserSession : IUserSession
     /// </summary>
     /// <param name="principal"></param>
     /// <param name="properties"></param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
     /// <exception cref="ArgumentNullException">
     /// principal
     /// or
     /// properties
     /// </exception>
-    public virtual async Task<string> CreateSessionIdAsync(ClaimsPrincipal principal, AuthenticationProperties properties)
+    public virtual async Task<string> CreateSessionIdAsync(ClaimsPrincipal principal, AuthenticationProperties properties, Ct ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(properties);
 
-        var currentSubjectId = (await GetUserAsync())?.GetSubjectId();
+        var currentSubjectId = (await GetUserAsync(ct))?.GetSubjectId();
         var newSubjectId = principal.GetSubjectId();
 
         if (properties.GetSessionId() == null)
         {
-            var currSid = await GetSessionIdAsync();
+            var currSid = await GetSessionIdAsync(ct);
             if (newSubjectId == currentSubjectId && currSid != null)
             {
                 properties.SetSessionId(currSid);
@@ -198,8 +200,9 @@ public class DefaultUserSession : IUserSession
     /// <summary>
     /// Gets the current authenticated user.
     /// </summary>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual async Task<ClaimsPrincipal> GetUserAsync()
+    public virtual async Task<ClaimsPrincipal> GetUserAsync(Ct ct)
     {
         await AuthenticateAsync();
 
@@ -209,8 +212,9 @@ public class DefaultUserSession : IUserSession
     /// <summary>
     /// Gets the current session identifier.
     /// </summary>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual async Task<string> GetSessionIdAsync()
+    public virtual async Task<string> GetSessionIdAsync(Ct ct)
     {
         await AuthenticateAsync();
 
@@ -220,33 +224,35 @@ public class DefaultUserSession : IUserSession
     /// <summary>
     /// Ensures the session identifier cookie is synchronized with the current
     /// session identifier. If there is no sid, the cookie is removed. If there
-    /// is a sid, and the session identifier cookie is missing, it is issued. 
+    /// is a sid, and the session identifier cookie is missing, it is issued.
     /// </summary>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual async Task EnsureSessionIdCookieAsync()
+    public virtual async Task EnsureSessionIdCookieAsync(Ct ct)
     {
-        var sid = await GetSessionIdAsync();
+        var sid = await GetSessionIdAsync(ct);
         if (sid != null)
         {
             IssueSessionIdCookie(sid);
         }
         else
         {
-            await RemoveSessionIdCookieAsync();
+            await RemoveSessionIdCookieAsync(ct);
         }
     }
 
     /// <summary>
     /// Removes the session identifier cookie.
     /// </summary>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual Task RemoveSessionIdCookieAsync()
+    public virtual Task RemoveSessionIdCookieAsync(Ct ct)
     {
         if (HttpContext.Request.Cookies.ContainsKey(CheckSessionCookieName))
         {
             // only remove it if we have it in the request
             var options = CreateSessionIdCookieOptions();
-            options.Expires = Clock.UtcNow.UtcDateTime.AddYears(-1);
+            options.Expires = TimeProvider.GetUtcNow().UtcDateTime.AddYears(-1);
 
             HttpContext.Response.Cookies.Append(CheckSessionCookieName, ".", options);
         }
@@ -297,9 +303,10 @@ public class DefaultUserSession : IUserSession
     /// Adds a client to the list of clients the user has signed into during their session.
     /// </summary>
     /// <param name="clientId">The client identifier.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
     /// <exception cref="ArgumentNullException">clientId</exception>
-    public virtual async Task AddClientIdAsync(string clientId)
+    public virtual async Task AddClientIdAsync(string clientId, Ct ct)
     {
         ArgumentNullException.ThrowIfNull(clientId);
 
@@ -318,8 +325,9 @@ public class DefaultUserSession : IUserSession
     /// <summary>
     /// Gets the list of clients the user has signed into during their session.
     /// </summary>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual async Task<IEnumerable<string>> GetClientListAsync()
+    public virtual async Task<IReadOnlyCollection<string>> GetClientListAsync(Ct ct)
     {
         await AuthenticateAsync();
 
@@ -327,7 +335,7 @@ public class DefaultUserSession : IUserSession
         {
             try
             {
-                return Properties.GetClientList();
+                return Properties.GetClientList().ToArray();
             }
             catch (Exception ex)
             {
@@ -338,7 +346,7 @@ public class DefaultUserSession : IUserSession
             }
         }
 
-        return Enumerable.Empty<string>();
+        return Array.Empty<string>();
     }
 
     // client list helpers
@@ -353,5 +361,51 @@ public class DefaultUserSession : IUserSession
 
         var scheme = await HttpContext.GetCookieAuthenticationSchemeAsync();
         await HttpContext.SignInAsync(scheme, Principal, Properties);
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task AddSamlSessionAsync(SamlSpSessionData session, Ct ct)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        await AuthenticateAsync();
+        if (Properties != null)
+        {
+            Properties.AddSamlSession(session);
+            await UpdateSessionCookie();
+        }
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task<IReadOnlyCollection<SamlSpSessionData>> GetSamlSessionListAsync(Ct ct)
+    {
+        await AuthenticateAsync();
+
+        if (Properties != null)
+        {
+            try
+            {
+                return Properties.GetSamlSessionList().ToArray();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Error getting SAML session list");
+            }
+        }
+
+        return Array.Empty<SamlSpSessionData>();
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task RemoveSamlSessionAsync(string entityId, Ct ct)
+    {
+        ArgumentNullException.ThrowIfNull(entityId);
+
+        await AuthenticateAsync();
+        if (Properties != null)
+        {
+            Properties.RemoveSamlSession(entityId);
+            await UpdateSessionCookie();
+        }
     }
 }

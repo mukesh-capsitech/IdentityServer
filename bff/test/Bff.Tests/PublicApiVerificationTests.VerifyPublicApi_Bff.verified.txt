@@ -15,44 +15,25 @@
     {
         protected AccessTokenResult() { }
     }
-    [System.Runtime.CompilerServices.RequiredMember]
     public sealed class AccessTokenRetrievalContext : System.IEquatable<Duende.Bff.AccessTokenManagement.AccessTokenRetrievalContext>
     {
-        [System.Obsolete(("Constructors of types with required members are not supported in this version of " +
-            "your compiler."), true)]
-        [System.Runtime.CompilerServices.CompilerFeatureRequired("RequiredMembers")]
         public AccessTokenRetrievalContext() { }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public System.Uri ApiAddress { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Microsoft.AspNetCore.Http.HttpContext HttpContext { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Duende.Bff.Configuration.BffRemoteApiEndpointMetadata Metadata { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Microsoft.AspNetCore.Http.PathString PathMatch { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Duende.Bff.Configuration.BffUserAccessTokenParameters? UserTokenRequestParameters { get; init; }
+        public required System.Uri ApiAddress { get; init; }
+        public required Microsoft.AspNetCore.Http.HttpContext HttpContext { get; init; }
+        public required Duende.Bff.Configuration.BffRemoteApiEndpointMetadata Metadata { get; init; }
+        public required Microsoft.AspNetCore.Http.PathString PathMatch { get; init; }
+        public required Duende.Bff.Configuration.BffUserAccessTokenParameters? UserTokenRequestParameters { get; init; }
     }
-    [System.Runtime.CompilerServices.RequiredMember]
     public class AccessTokenRetrievalError : Duende.Bff.AccessTokenManagement.AccessTokenResult, System.IEquatable<Duende.Bff.AccessTokenManagement.AccessTokenRetrievalError>
     {
-        [System.Obsolete(("Constructors of types with required members are not supported in this version of " +
-            "your compiler."), true)]
-        [System.Runtime.CompilerServices.CompilerFeatureRequired("RequiredMembers")]
         public AccessTokenRetrievalError() { }
+        public required string Error { get; init; }
         public string? ErrorDescription { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public string Error { get; init; }
     }
-    [System.Runtime.CompilerServices.RequiredMember]
     public sealed class BearerTokenResult : Duende.Bff.AccessTokenManagement.AccessTokenResult, System.IEquatable<Duende.Bff.AccessTokenManagement.BearerTokenResult>
     {
-        [System.Obsolete(("Constructors of types with required members are not supported in this version of " +
-            "your compiler."), true)]
-        [System.Runtime.CompilerServices.CompilerFeatureRequired("RequiredMembers")]
         public BearerTokenResult() { }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Duende.Bff.AccessTokenManagement.AccessToken AccessToken { get; init; }
+        public required Duende.Bff.AccessTokenManagement.AccessToken AccessToken { get; init; }
     }
     [System.ComponentModel.TypeConverter(typeof(Duende.Bff.Internal.StringValueConverter<Duende.Bff.AccessTokenManagement.DPoPProofKey>))]
     [System.Text.Json.Serialization.JsonConverter(typeof(Duende.Bff.Internal.StringValueJsonConverter<Duende.Bff.AccessTokenManagement.DPoPProofKey>))]
@@ -69,17 +50,11 @@
         public static Duende.AccessTokenManagement.DPoP.DPoPProofKey op_Implicit(Duende.Bff.AccessTokenManagement.DPoPProofKey value) { }
         public static string op_Implicit(Duende.Bff.AccessTokenManagement.DPoPProofKey value) { }
     }
-    [System.Runtime.CompilerServices.RequiredMember]
     public sealed class DPoPTokenResult : Duende.Bff.AccessTokenManagement.AccessTokenResult, System.IEquatable<Duende.Bff.AccessTokenManagement.DPoPTokenResult>
     {
-        [System.Obsolete(("Constructors of types with required members are not supported in this version of " +
-            "your compiler."), true)]
-        [System.Runtime.CompilerServices.CompilerFeatureRequired("RequiredMembers")]
         public DPoPTokenResult() { }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Duende.Bff.AccessTokenManagement.AccessToken AccessToken { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Duende.Bff.AccessTokenManagement.DPoPProofKey DPoPJsonWebKey { get; init; }
+        public required Duende.Bff.AccessTokenManagement.AccessToken AccessToken { get; init; }
+        public required Duende.Bff.AccessTokenManagement.DPoPProofKey DPoPJsonWebKey { get; init; }
     }
     public interface IAccessTokenRetriever
     {
@@ -176,8 +151,8 @@ namespace Duende.Bff
         public static void MapBffManagementEndpoints(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) { }
         public static void MapBffManagementLoginEndpoint(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) { }
         public static void MapBffManagementLogoutEndpoint(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) { }
-        [System.Obsolete(("The silent login endpoint will be removed in a future version. Silent login is no" +
-            "w handled by passing the prompt=none parameter to the login endpoint."))]
+        [System.Obsolete("The silent login endpoint will be removed in a future version. Silent login is no" +
+            "w handled by passing the prompt=none parameter to the login endpoint.")]
         public static void MapBffManagementSilentLoginEndpoints(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) { }
         public static void MapBffManagementUserEndpoint(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) { }
     }
@@ -192,6 +167,17 @@ namespace Duende.Bff
             where TBuilder : Microsoft.AspNetCore.Builder.IEndpointConventionBuilder { }
         public static TBuilder WithUserAccessTokenParameter<TBuilder>(this TBuilder builder, Duende.Bff.Configuration.BffUserAccessTokenParameters bffUserAccessTokenParameters)
             where TBuilder : Microsoft.AspNetCore.Builder.IEndpointConventionBuilder { }
+    }
+    public sealed class ClaimRecord
+    {
+        public ClaimRecord() { }
+        public ClaimRecord(string type, object value) { }
+        [System.Text.Json.Serialization.JsonPropertyName("type")]
+        public string Type { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("value")]
+        public object Value { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("valueType")]
+        public string? ValueType { get; init; }
     }
     public static class Constants
     {
@@ -208,8 +194,8 @@ namespace Duende.Bff
         public static class Cookies
         {
             public const string DefaultCookieName = "__Host-bff-auth";
-            public const string HostPrefix = "__Host";
-            public const string SecurePrefix = "__Secure";
+            public const string HostPrefix = "__Host-";
+            public const string SecurePrefix = "__Secure-";
         }
         public static class HttpClientNames
         {
@@ -234,6 +220,7 @@ namespace Duende.Bff
         }
         public static class Yarp
         {
+            public const string AccessTokenRetrieverMetadata = "Duende.Bff.Yarp.AccessTokenRetriever";
             public const string AntiforgeryCheckMetadata = "Duende.Bff.Yarp.AntiforgeryCheck";
             public const string TokenTypeMetadata = "Duende.Bff.Yarp.TokenType";
         }
@@ -262,8 +249,8 @@ namespace Duende.Bff.Builder
         public Microsoft.AspNetCore.Builder.IApplicationBuilder CreateApplicationBuilder() { }
         public Microsoft.AspNetCore.Builder.IApplicationBuilder New() { }
         public Microsoft.AspNetCore.Builder.IApplicationBuilder Use(System.Func<Microsoft.AspNetCore.Http.RequestDelegate, Microsoft.AspNetCore.Http.RequestDelegate> middleware) { }
-        [System.Obsolete(("Don\'t call UseEndpoints on WebApp. The WebApp directly implements IEndpointRouteB" +
-            "uilder."))]
+        [System.Obsolete("Don\'t call UseEndpoints on WebApp. The WebApp directly implements IEndpointRouteB" +
+            "uilder.")]
         public Duende.Bff.Builder.BffWebApplication UseEndpoints(System.Action<Microsoft.AspNetCore.Routing.IEndpointRouteBuilder> configure) { }
     }
     public interface IBffBuilder
@@ -324,8 +311,8 @@ namespace Duende.Bff.Configuration
         public bool RevokeRefreshTokenOnLogout { get; set; }
         public System.TimeSpan SessionCleanupInterval { get; set; }
         public Microsoft.AspNetCore.Http.PathString SilentLoginCallbackPath { get; }
-        [System.Obsolete(("The silent login endpoint will be removed in a future version. Silent login is no" +
-            "w handled by passing the prompt=none parameter to the login endpoint."))]
+        [System.Obsolete("The silent login endpoint will be removed in a future version. Silent login is no" +
+            "w handled by passing the prompt=none parameter to the login endpoint.")]
         public Microsoft.AspNetCore.Http.PathString SilentLoginPath { get; }
         public string StaticAssetsClientName { get; set; }
         public Microsoft.AspNetCore.Http.PathString UserPath { get; }
@@ -360,23 +347,18 @@ namespace Duende.Bff.DynamicFrontends
         public static readonly Duende.Bff.AccessTokenManagement.Scheme BffCookie;
         public static readonly Duende.Bff.AccessTokenManagement.Scheme BffOpenIdConnect;
     }
-    [System.Runtime.CompilerServices.RequiredMember]
     public sealed class BffFrontend : System.IEquatable<Duende.Bff.DynamicFrontends.BffFrontend>
     {
-        [System.Obsolete(("Constructors of types with required members are not supported in this version of " +
-            "your compiler."), true)]
-        [System.Runtime.CompilerServices.CompilerFeatureRequired("RequiredMembers")]
         public BffFrontend() { }
         [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
         public BffFrontend(Duende.Bff.DynamicFrontends.BffFrontendName name) { }
-        public Duende.Bff.AccessTokenManagement.Scheme CookieSchemeName { get; }
-        public Duende.Bff.AccessTokenManagement.Scheme OidcSchemeName { get; }
         public System.Uri? CdnIndexHtmlUrl { get; init; }
         public System.Action<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>? ConfigureCookieOptions { get; init; }
         public System.Action<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>? ConfigureOpenIdConnectOptions { get; init; }
+        public Duende.Bff.AccessTokenManagement.Scheme CookieSchemeName { get; }
         public Duende.Bff.DynamicFrontends.FrontendMatchingCriteria MatchingCriteria { get; init; }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public Duende.Bff.DynamicFrontends.BffFrontendName Name { get; init; }
+        public required Duende.Bff.DynamicFrontends.BffFrontendName Name { get; init; }
+        public Duende.Bff.AccessTokenManagement.Scheme OidcSchemeName { get; }
         public System.Uri? StaticAssetsUrl { get; init; }
         public bool Equals(Duende.Bff.DynamicFrontends.BffFrontend? other) { }
         public override int GetHashCode() { }
@@ -416,22 +398,17 @@ namespace Duende.Bff.DynamicFrontends
         public bool Equals(Duende.Bff.DynamicFrontends.FrontendMatchingCriteria? other) { }
         public override int GetHashCode() { }
     }
-    [System.Runtime.CompilerServices.RequiredMember]
     public sealed class HostHeaderValue : System.IEquatable<Duende.Bff.DynamicFrontends.HostHeaderValue>, System.IEquatable<Microsoft.AspNetCore.Http.HttpRequest>
     {
-        [System.Obsolete(("Constructors of types with required members are not supported in this version of " +
-            "your compiler."), true)]
-        [System.Runtime.CompilerServices.CompilerFeatureRequired("RequiredMembers")]
         public HostHeaderValue() { }
-        [System.Runtime.CompilerServices.RequiredMember]
-        public string Host { get; init; }
+        public required string Host { get; init; }
         public int Port { get; init; }
         public bool Equals(Duende.Bff.DynamicFrontends.HostHeaderValue? other) { }
         public bool Equals(Microsoft.AspNetCore.Http.HttpRequest? request) { }
         public override int GetHashCode() { }
         public override string ToString() { }
-        public static Duende.Bff.DynamicFrontends.HostHeaderValue Parse(string hostHeaderValue) { }
         public static Duende.Bff.DynamicFrontends.HostHeaderValue Parse(System.Uri uri) { }
+        public static Duende.Bff.DynamicFrontends.HostHeaderValue Parse(string hostHeaderValue) { }
         public static Duende.Bff.DynamicFrontends.HostHeaderValue? ParseOrDefault(string? origin) { }
     }
     public interface IFrontendCollection : System.Collections.Generic.IEnumerable<Duende.Bff.DynamicFrontends.BffFrontend>, System.Collections.IEnumerable
@@ -468,10 +445,14 @@ namespace Duende.Bff.Endpoints
         bool IsValidAsync(System.Uri returnUrl);
     }
     public interface ISilentLoginCallbackEndpoint : Duende.Bff.Endpoints.IBffEndpoint { }
-    [System.Obsolete(("The silent login endpoint will be removed in a future version. Silent login is no" +
-        "w handled by passing the prompt=none parameter to the login endpoint."))]
+    [System.Obsolete("The silent login endpoint will be removed in a future version. Silent login is no" +
+        "w handled by passing the prompt=none parameter to the login endpoint.")]
     public interface ISilentLoginEndpoint : Duende.Bff.Endpoints.IBffEndpoint { }
     public interface IUserEndpoint : Duende.Bff.Endpoints.IBffEndpoint { }
+    public interface IUserEndpointClaimsEnricher
+    {
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Duende.Bff.ClaimRecord>> EnrichClaimsAsync(Microsoft.AspNetCore.Authentication.AuthenticateResult authenticateResult, System.Collections.Generic.IReadOnlyList<Duende.Bff.ClaimRecord> claims, System.Threading.CancellationToken ct = default);
+    }
 }
 namespace Duende.Bff.Otel
 {

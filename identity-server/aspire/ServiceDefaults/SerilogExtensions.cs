@@ -6,15 +6,17 @@ using Serilog;
 using Serilog.Events;
 using Serilog.Filters;
 
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Microsoft.Extensions.Hosting;
+#pragma warning restore IDE0130
 
 public static class SerilogExtensions
 {
     public static void ConfigureSerilogDefaults(this WebApplicationBuilder builder) =>
-        builder.Host.UseSerilog((context, services, configuration) =>
+        builder.Services.AddSerilog((services, configuration) =>
         {
-            configuration
-                .ReadFrom.Configuration(context.Configuration)
+            _ = configuration
+                .ReadFrom.Configuration(builder.Configuration)
                 .ReadFrom.Services(services)
                 .Enrich.FromLogContext()
                 .MinimumLevel.Debug()
@@ -24,7 +26,7 @@ public static class SerilogExtensions
                 .MinimumLevel.Override("System", LogEventLevel.Warning)
                 .WriteTo.Logger(fileLogger =>
                 {
-                    fileLogger.WriteTo.File("./diagnostics/diagnostic.log",
+                    _ = fileLogger.WriteTo.File("./diagnostics/diagnostic.log",
                         rollingInterval: RollingInterval.Day,
                         fileSizeLimitBytes: 1024 * 1024 * 10, // 10 MB
                         rollOnFileSizeLimit: true,
@@ -34,7 +36,7 @@ public static class SerilogExtensions
                 })
                 .WriteTo.Logger(consoleLogger =>
                 {
-                    consoleLogger.WriteTo
+                    _ = consoleLogger.WriteTo
                         .Console(
                             outputTemplate:
                             "[{Timestamp:HH:mm:ss} {Level} {EventId}] {SourceContext}{NewLine}{Message:lj}{NewLine}{Exception}{NewLine}")

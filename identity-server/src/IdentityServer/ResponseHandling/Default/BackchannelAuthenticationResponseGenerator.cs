@@ -33,9 +33,9 @@ public class BackchannelAuthenticationResponseGenerator : IBackchannelAuthentica
     protected readonly IBackchannelAuthenticationUserNotificationService UserLoginService;
 
     /// <summary>
-    /// The clock
+    /// The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// The logger
@@ -48,23 +48,23 @@ public class BackchannelAuthenticationResponseGenerator : IBackchannelAuthentica
     /// <param name="options">The options.</param>
     /// <param name="backChannelAuthenticationRequestStore"></param>
     /// <param name="userLoginService"></param>
-    /// <param name="clock">The clock.</param>
+    /// <param name="timeProvider">The time provider.</param>
     /// <param name="logger">The logger.</param>
     public BackchannelAuthenticationResponseGenerator(IdentityServerOptions options,
         IBackChannelAuthenticationRequestStore backChannelAuthenticationRequestStore,
         IBackchannelAuthenticationUserNotificationService userLoginService,
-        IClock clock,
+        TimeProvider timeProvider,
         ILogger<BackchannelAuthenticationResponseGenerator> logger)
     {
         Options = options;
         BackChannelAuthenticationRequestStore = backChannelAuthenticationRequestStore;
         UserLoginService = userLoginService;
-        Clock = clock;
+        TimeProvider = timeProvider;
         Logger = logger;
     }
 
     /// <inheritdoc/>
-    public virtual async Task<BackchannelAuthenticationResponse> ProcessAsync(BackchannelAuthenticationRequestValidationResult validationResult)
+    public virtual async Task<BackchannelAuthenticationResponse> ProcessAsync(BackchannelAuthenticationRequestValidationResult validationResult, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("BackchannelAuthenticationResponseGenerator.Process");
 
@@ -83,7 +83,7 @@ public class BackchannelAuthenticationResponseGenerator : IBackchannelAuthentica
 
         var request = new BackChannelAuthenticationRequest
         {
-            CreationTime = Clock.UtcNow.UtcDateTime,
+            CreationTime = TimeProvider.GetUtcNow().UtcDateTime,
             ClientId = validationResult.ValidatedRequest.ClientId,
             RequestedScopes = validationResult.ValidatedRequest.ValidatedResources.RawScopeValues,
             RequestedResourceIndicators = validationResult.ValidatedRequest.RequestedResourceIndicators,
@@ -96,7 +96,7 @@ public class BackchannelAuthenticationResponseGenerator : IBackchannelAuthentica
             Properties = validationResult.ValidatedRequest.Properties,
         };
 
-        var requestId = await BackChannelAuthenticationRequestStore.CreateRequestAsync(request);
+        var requestId = await BackChannelAuthenticationRequestStore.CreateRequestAsync(request, ct);
 
         var interval = validationResult.ValidatedRequest.Client.PollingInterval ?? Options.Ciba.DefaultPollingInterval;
         var response = new BackchannelAuthenticationResponse()
@@ -118,7 +118,7 @@ public class BackchannelAuthenticationResponseGenerator : IBackchannelAuthentica
             Tenant = validationResult.ValidatedRequest.Tenant,
             IdP = validationResult.ValidatedRequest.IdP,
             Properties = validationResult.ValidatedRequest.Properties,
-        });
+        }, ct);
 
         return response;
     }

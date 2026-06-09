@@ -64,10 +64,18 @@ public interface IConfigurationDbContext : IDisposable
     DbSet<IdentityProvider> IdentityProviders { get; set; }
 
     /// <summary>
+    /// Gets or sets the SAML Service Providers.
+    /// </summary>
+    /// <value>
+    /// The SAML Service Providers.
+    /// </value>
+    DbSet<SamlServiceProvider> SamlServiceProviders { get; set; }
+
+    /// <summary>
     /// Saves the changes.
     /// </summary>
     /// <returns></returns>
-    Task<int> SaveChangesAsync(CancellationToken cancellationToken);
+    Task<int> SaveChangesAsync(Ct ct);
 
     // this is here only because of this: https://github.com/DuendeSoftware/IdentityServer/issues/472
     // and because Microsoft implements the old API explicitly: https://github.com/dotnet/aspnetcore/blob/v6.0.0-rc.2.21480.10/src/Identity/ApiAuthorization.IdentityServer/src/Data/ApiAuthorizationDbContext.cs
@@ -76,5 +84,5 @@ public interface IConfigurationDbContext : IDisposable
     /// Saves the changes.
     /// </summary>
     /// <returns></returns>
-    Task<int> SaveChangesAsync() => SaveChangesAsync(CancellationToken.None);
+    Task<int> SaveChangesAsync() => SaveChangesAsync(Ct.None);
 }

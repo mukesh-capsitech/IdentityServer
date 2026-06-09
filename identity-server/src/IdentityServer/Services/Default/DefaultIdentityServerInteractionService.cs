@@ -1,9 +1,12 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
+#nullable enable
 
+using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Extensions;
 using Duende.IdentityServer.Models;
+using Duende.IdentityServer.Saml;
 using Duende.IdentityServer.Stores;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -12,7 +15,8 @@ namespace Duende.IdentityServer.Services;
 
 internal class DefaultIdentityServerInteractionService : IIdentityServerInteractionService
 {
-    private readonly IClock _clock;
+    private readonly IdentityServerOptions _options;
+    private readonly TimeProvider _timeProvider;
     private readonly IHttpContextAccessor _context;
     private readonly IMessageStore<LogoutMessage> _logoutMessageStore;
     private readonly IMessageStore<ErrorMessage> _errorMessageStore;
@@ -21,9 +25,11 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
     private readonly IUserSession _userSession;
     private readonly ILogger _logger;
     private readonly ReturnUrlParser _returnUrlParser;
+    private readonly ISamlSigninStateStore? _samlSigninStateStore;
 
     public DefaultIdentityServerInteractionService(
-        IClock clock,
+        IdentityServerOptions options,
+        TimeProvider timeProvider,
         IHttpContextAccessor context,
         IMessageStore<LogoutMessage> logoutMessageStore,
         IMessageStore<ErrorMessage> errorMessageStore,
@@ -31,9 +37,11 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         IPersistedGrantService grants,
         IUserSession userSession,
         ReturnUrlParser returnUrlParser,
-        ILogger<DefaultIdentityServerInteractionService> logger)
+        ILogger<DefaultIdentityServerInteractionService> logger,
+        ISamlSigninStateStore? samlSigninStateStore = null)
     {
-        _clock = clock;
+        _options = options;
+        _timeProvider = timeProvider;
         _context = context;
         _logoutMessageStore = logoutMessageStore;
         _errorMessageStore = errorMessageStore;
@@ -42,13 +50,40 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         _userSession = userSession;
         _returnUrlParser = returnUrlParser;
         _logger = logger;
+        _samlSigninStateStore = samlSigninStateStore;
     }
 
-    public async Task<AuthorizationRequest> GetAuthorizationContextAsync(string returnUrl)
+    /// <inheritdoc/>
+    public async Task<IAuthenticationContext?> GetAuthenticationContextAsync(string? returnUrl, Ct ct)
+    {
+        using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.GetAuthenticationContext");
+
+        if (!string.IsNullOrEmpty(returnUrl))
+        {
+            var result = await _returnUrlParser.ParseAsync(returnUrl, ct);
+            if (result != null)
+            {
+                _logger.LogTrace("Authentication context being returned");
+                return result;
+            }
+        }
+
+        _logger.LogTrace("No authentication context found");
+        return null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<AuthorizationRequest?> GetAuthorizationContextAsync(string? returnUrl, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.GetAuthorizationContext");
 
-        var result = await _returnUrlParser.ParseAsync(returnUrl);
+        if (string.IsNullOrEmpty(returnUrl))
+        {
+            _logger.LogTrace("No AuthorizationRequest being returned");
+            return null;
+        }
+
+        var result = await _returnUrlParser.ParseAsync(returnUrl, ct) as AuthorizationRequest;
 
         if (result != null)
         {
@@ -62,33 +97,49 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         return result;
     }
 
-    public async Task<LogoutRequest> GetLogoutContextAsync(string logoutId)
+    /// <inheritdoc/>
+    public async Task<LogoutRequest> GetLogoutContextAsync(string? logoutId, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.GetLogoutContext");
 
-        var msg = await _logoutMessageStore.ReadAsync(logoutId);
-        var iframeUrl = await _context.HttpContext.GetIdentityServerSignoutFrameCallbackUrlAsync(msg?.Data);
-        return new LogoutRequest(iframeUrl, msg?.Data);
+        var msg = await _logoutMessageStore.ReadAsync(logoutId, ct);
+        var iframeUrl = await _context.HttpContext.GetIdentityServerSignoutFrameCallbackUrlAsync(msg?.Data, logoutId);
+        var logoutRequest = new LogoutRequest(iframeUrl, msg?.Data);
+
+        // For SAML-initiated logouts, append logoutId to PostLogoutRedirectUri so the
+        // SingleLogoutCallbackEndpoint can retrieve the logout session from the store.
+        // The logoutId cannot be embedded in the stored LogoutMessage itself because the
+        // message store generates the ID from the content (chicken-and-egg).
+        if (logoutRequest.SamlServiceProviderEntityId != null && logoutRequest.PostLogoutRedirectUri != null)
+        {
+            logoutRequest.PostLogoutRedirectUri = logoutRequest.PostLogoutRedirectUri
+                .AddQueryString(_options.UserInteraction.LogoutIdParameter, logoutId!);
+        }
+
+        return logoutRequest;
     }
 
-    public async Task<string> CreateLogoutContextAsync()
+    /// <inheritdoc/>
+    public async Task<string?> CreateLogoutContextAsync(Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.CreateLogoutContext");
 
-        var user = await _userSession.GetUserAsync();
+        var user = await _userSession.GetUserAsync(ct);
         if (user != null)
         {
-            var clientIds = await _userSession.GetClientListAsync();
-            if (clientIds.Any())
+            var clientIds = await _userSession.GetClientListAsync(ct);
+            var samlSessions = await _userSession.GetSamlSessionListAsync(ct);
+            if (clientIds.Count > 0 || samlSessions.Count > 0)
             {
-                var sid = await _userSession.GetSessionIdAsync();
+                var sid = await _userSession.GetSessionIdAsync(ct);
                 var msg = new Message<LogoutMessage>(new LogoutMessage
                 {
                     SubjectId = user.GetSubjectId(),
                     SessionId = sid,
-                    ClientIds = clientIds
-                }, _clock.UtcNow.UtcDateTime);
-                var id = await _logoutMessageStore.WriteAsync(msg);
+                    ClientIds = clientIds,
+                    SamlSessions = samlSessions
+                }, _timeProvider.GetUtcNow().UtcDateTime);
+                var id = await _logoutMessageStore.WriteAsync(msg, ct);
                 return id;
             }
         }
@@ -96,13 +147,14 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         return null;
     }
 
-    public async Task<ErrorMessage> GetErrorContextAsync(string errorId)
+    /// <inheritdoc/>
+    public async Task<ErrorMessage?> GetErrorContextAsync(string? errorId, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.GetErrorContext");
 
         if (errorId != null)
         {
-            var result = await _errorMessageStore.ReadAsync(errorId);
+            var result = await _errorMessageStore.ReadAsync(errorId, ct);
             var data = result?.Data;
             if (data != null)
             {
@@ -120,13 +172,14 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         return null;
     }
 
-    public async Task GrantConsentAsync(AuthorizationRequest request, ConsentResponse consent, string subject = null)
+    /// <inheritdoc/>
+    public async Task GrantConsentAsync(AuthorizationRequest request, ConsentResponse consent, Ct ct, string? subject = null)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.GrantConsent");
 
         if (subject == null)
         {
-            var user = await _userSession.GetUserAsync();
+            var user = await _userSession.GetUserAsync(ct);
             subject = user?.GetSubjectId();
         }
 
@@ -136,26 +189,66 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         }
 
         var consentRequest = new ConsentRequest(request, subject);
-        await _consentMessageStore.WriteAsync(consentRequest.Id, new Message<ConsentResponse>(consent, _clock.UtcNow.UtcDateTime));
+        await _consentMessageStore.WriteAsync(consentRequest.Id, new Message<ConsentResponse>(consent, _timeProvider.GetUtcNow().UtcDateTime), ct);
     }
 
-    public Task DenyAuthorizationAsync(AuthorizationRequest request, AuthorizationError error, string errorDescription = null)
+    /// <inheritdoc/>
+    public Task DenyAuthorizationAsync(AuthorizationRequest request, InteractionError error, Ct ct, string? errorDescription = null) =>
+        DenyAuthenticationAsync(request, error, ct, errorDescription);
+
+    /// <inheritdoc/>
+    public async Task DenyAuthenticationAsync(IAuthenticationContext context, InteractionError error, Ct ct, string? errorDescription = null)
     {
-        using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.DenyAuthorization");
+        using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.DenyAuthentication");
 
-        var response = new ConsentResponse
+        if (context is AuthorizationRequest request)
         {
-            Error = error,
-            ErrorDescription = errorDescription
-        };
-        return GrantConsentAsync(request, response);
+            var response = new ConsentResponse
+            {
+                Error = error,
+                ErrorDescription = errorDescription
+            };
+            await GrantConsentAsync(request, response, ct);
+            return;
+        }
+
+        if (context is Saml.Models.SamlAuthenticationContext samlContext)
+        {
+            if (_samlSigninStateStore is null)
+            {
+                throw new InvalidOperationException(
+                    "ISamlSigninStateStore is not registered. Ensure SAML support is configured via AddSaml().");
+            }
+
+            var state = await _samlSigninStateStore.RetrieveSigninRequestStateAsync(samlContext.StateId, ct);
+            if (state is null)
+            {
+                _logger.LogWarning(
+                    "SAML signin state not found or expired for StateId {StateId}. " +
+                    "The denial cannot be recorded — the callback will redirect to login",
+                    samlContext.StateId);
+                return;
+            }
+
+            state.DenialError = error;
+            state.DenialErrorDescription = errorDescription;
+            await _samlSigninStateStore.UpdateSigninRequestStateAsync(samlContext.StateId, state, ct);
+
+            _logger.LogDebug(
+                "Recorded SAML authentication denial ({Error}) for StateId {StateId}",
+                error, samlContext.StateId);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Unsupported authentication context type: {context.GetType().Name}.");
     }
 
-    public bool IsValidReturnUrl(string returnUrl)
+    public bool IsValidReturnUrl(string? returnUrl)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.IsValidReturnUrl");
 
-        var result = _returnUrlParser.IsValidReturnUrl(returnUrl);
+        var result = _returnUrlParser.IsValidReturnUrl(returnUrl ?? string.Empty);
 
         if (result)
         {
@@ -169,42 +262,45 @@ internal class DefaultIdentityServerInteractionService : IIdentityServerInteract
         return result;
     }
 
-    public async Task<IEnumerable<Grant>> GetAllUserGrantsAsync()
+    /// <inheritdoc/>
+    public async Task<IReadOnlyCollection<Grant>> GetAllUserGrantsAsync(Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.GetAllUserGrants");
 
-        var user = await _userSession.GetUserAsync();
+        var user = await _userSession.GetUserAsync(ct);
         if (user != null)
         {
             var subject = user.GetSubjectId();
-            return await _grants.GetAllGrantsAsync(subject);
+            return await _grants.GetAllGrantsAsync(subject, ct);
         }
 
-        return Enumerable.Empty<Grant>();
+        return Array.Empty<Grant>();
     }
 
-    public async Task RevokeUserConsentAsync(string clientId)
+    /// <inheritdoc/>
+    public async Task RevokeUserConsentAsync(string? clientId, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.RevokeUserConsent");
 
-        var user = await _userSession.GetUserAsync();
+        var user = await _userSession.GetUserAsync(ct);
         if (user != null)
         {
             var subject = user.GetSubjectId();
-            await _grants.RemoveAllGrantsAsync(subject, clientId);
+            await _grants.RemoveAllGrantsAsync(subject, ct, clientId);
         }
     }
 
-    public async Task RevokeTokensForCurrentSessionAsync()
+    /// <inheritdoc/>
+    public async Task RevokeTokensForCurrentSessionAsync(Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultIdentityServerInteractionService.RevokeTokensForCurrentSession");
 
-        var user = await _userSession.GetUserAsync();
+        var user = await _userSession.GetUserAsync(ct);
         if (user != null)
         {
             var subject = user.GetSubjectId();
-            var sessionId = await _userSession.GetSessionIdAsync();
-            await _grants.RemoveAllGrantsAsync(subject, sessionId: sessionId);
+            var sessionId = await _userSession.GetSessionIdAsync(ct);
+            await _grants.RemoveAllGrantsAsync(subject, ct, sessionId: sessionId);
         }
     }
 }

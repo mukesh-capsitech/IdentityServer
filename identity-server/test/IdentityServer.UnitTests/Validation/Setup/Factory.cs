@@ -2,7 +2,6 @@
 // See LICENSE in the project root for license information.
 
 
-using Duende.IdentityServer;
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Licensing.V2;
 using Duende.IdentityServer.Licensing.V2.Diagnostics;
@@ -15,7 +14,6 @@ using Duende.IdentityServer.Stores;
 using Duende.IdentityServer.Stores.Serialization;
 using Duende.IdentityServer.Validation;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UnitTests.Common;
 
@@ -135,10 +133,10 @@ internal static class Factory
             resourceValidator,
             resourceStore,
             refreshTokenService,
-            new DefaultDPoPProofValidator(options, new MockReplayCache(), new StubClock(), new StubDataProtectionProvider(), new LoggerFactory().CreateLogger<DefaultDPoPProofValidator>()),
+            new DefaultDPoPProofValidator(options, new MockReplayCache(), new FakeTimeProvider(DateTimeOffset.UtcNow), new StubDataProtectionProvider(), new LoggerFactory().CreateLogger<DefaultDPoPProofValidator>()),
             new TestEventService(),
-            new StubClock(),
-            new LicenseUsageTracker(new LicenseAccessor(new IdentityServerOptions(), NullLogger<LicenseAccessor>.Instance), new NullLoggerFactory()),
+            new FakeTimeProvider(DateTimeOffset.UtcNow),
+            LicenseUsageTracker.CreateForTests(),
             new ClientLoadedTracker(),
             new ResourceLoadedTracker(),
             new DefaultMtlsEndpointGenerator(serverUrls, Options.Create(options)),
@@ -157,7 +155,7 @@ internal static class Factory
         var service = new DefaultRefreshTokenService(
             store,
             profile,
-            new StubClock(),
+            new FakeTimeProvider(DateTimeOffset.UtcNow),
             options,
             TestLogger.Create<DefaultRefreshTokenService>());
 
@@ -171,8 +169,8 @@ internal static class Factory
     }
 
     internal static ITokenCreationService CreateDefaultTokenCreator(IdentityServerOptions options = null,
-        IClock clock = null) => new DefaultTokenCreationService(
-            clock ?? new StubClock(),
+        TimeProvider timeProvider = null) => new DefaultTokenCreationService(
+            timeProvider ?? new FakeTimeProvider(DateTimeOffset.UtcNow),
             new DefaultKeyMaterialService(
                 new IValidationKeysStore[] { },
                 new ISigningCredentialStore[] { new InMemorySigningCredentialsStore(TestCert.LoadSigningCredentials()) },
@@ -269,7 +267,7 @@ internal static class Factory
             resourceValidator,
             userSession,
             requestObjectValidator,
-            new LicenseUsageTracker(new LicenseAccessor(new IdentityServerOptions(), NullLogger<LicenseAccessor>.Instance), new NullLoggerFactory()),
+            LicenseUsageTracker.CreateForTests(),
             new ClientLoadedTracker(),
             new ResourceLoadedTracker(),
             new SanitizedLogger<AuthorizeRequestValidator>(TestLogger.Create<AuthorizeRequestValidator>()));
@@ -279,13 +277,14 @@ internal static class Factory
         JwtRequestValidator jwtRequestValidator = null,
         IJwtRequestUriHttpClient jwtRequestUriHttpClient = null,
         IPushedAuthorizationService pushedAuthorizationService = null,
-        IdentityServerOptions options = null)
+        IdentityServerOptions options = null,
+        TimeProvider timeProvider = null)
     {
         jwtRequestValidator ??= new JwtRequestValidator("https://identityserver",
             new LoggerFactory().CreateLogger<JwtRequestValidator>());
         jwtRequestUriHttpClient ??= new DefaultJwtRequestUriHttpClient(
             new HttpClient(new NetworkHandler(new Exception("no jwt request uri response configured"))), options,
-            new LoggerFactory(), new NoneCancellationTokenProvider());
+            new LoggerFactory());
         pushedAuthorizationService ??= new TestPushedAuthorizationService();
         options ??= TestIdentityServerOptions.Create();
 
@@ -294,7 +293,8 @@ internal static class Factory
             jwtRequestUriHttpClient,
             pushedAuthorizationService,
             options,
-            TestLogger.Create<RequestObjectValidator>());
+            TestLogger.Create<RequestObjectValidator>(),
+            timeProvider ?? new FakeTimeProvider());
     }
 
     public static TokenValidator CreateTokenValidator(
@@ -303,12 +303,12 @@ internal static class Factory
         IProfileService profile = null,
         IIssuerNameService issuerNameService = null,
         IdentityServerOptions options = null,
-        IClock clock = null)
+        TimeProvider timeProvider = null)
     {
         options ??= TestIdentityServerOptions.Create();
         profile ??= new TestProfileService();
         store ??= CreateReferenceTokenStore();
-        clock ??= new StubClock();
+        timeProvider ??= new FakeTimeProvider(DateTimeOffset.UtcNow);
         refreshTokenStore ??= CreateRefreshTokenStore();
         issuerNameService ??= new TestIssuerNameService(options.IssuerUri);
 
@@ -324,7 +324,7 @@ internal static class Factory
 
         var validator = new TokenValidator(
             clients: clients,
-            clock: clock,
+            timeProvider: timeProvider,
             profile: profile,
             referenceTokenStore: store,
             customValidator: new DefaultCustomTokenValidator(),
@@ -345,13 +345,13 @@ internal static class Factory
         IDeviceFlowCodeService service,
         IProfileService profile = null,
         IDeviceFlowThrottlingService throttlingService = null,
-        IClock clock = null)
+        TimeProvider timeProvider = null)
     {
         profile = profile ?? new TestProfileService();
         throttlingService = throttlingService ?? new TestDeviceFlowThrottlingService();
-        clock = clock ?? new StubClock();
+        timeProvider = timeProvider ?? new FakeTimeProvider(DateTimeOffset.UtcNow);
 
-        var validator = new DeviceCodeValidator(service, profile, throttlingService, clock, TestLogger.Create<DeviceCodeValidator>());
+        var validator = new DeviceCodeValidator(service, profile, throttlingService, timeProvider, TestLogger.Create<DeviceCodeValidator>());
 
         return validator;
     }
@@ -384,7 +384,7 @@ internal static class Factory
                 new PlainTextSharedSecretValidator(TestLogger.Create<PlainTextSharedSecretValidator>())
             };
 
-            validator = new SecretValidator(new StubClock(), validators, TestLogger.Create<SecretValidator>());
+            validator = new SecretValidator(new FakeTimeProvider(DateTimeOffset.UtcNow), validators, TestLogger.Create<SecretValidator>());
         }
 
         return new ClientSecretValidator(clients, parser, validator, new TestEventService(), TestLogger.Create<ClientSecretValidator>());

@@ -30,6 +30,7 @@ public interface IUserCodeGenerator
     /// <summary>
     /// Generates the user code.
     /// </summary>
-    /// <returns></returns>
-    Task<string> GenerateAsync();
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A unique user code string.</returns>
+    Task<string> GenerateAsync(Ct ct);
 }

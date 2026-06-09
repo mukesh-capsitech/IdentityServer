@@ -1,17 +1,17 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
-using NSubstitute;
+using Duende.AspNetCore.Authentication.JwtBearer.TestFramework;
 
 namespace Duende.AspNetCore.Authentication.JwtBearer.DPoP;
 
 public class ReplayTests : DPoPProofValidatorTestBase
 {
     [Fact]
-    [Trait("Category", "Unit")]
     public async Task replays_detected_in_ValidateReplay_fail()
     {
-        ReplayCache.Exists(TokenIdHash).Returns(true);
+        Options.EnableReplayDetection = true;
+        ReplayCache.ExistsFunc = jti => jti == TokenIdHash;
         Result.TokenIdHash = TokenIdHash;
 
         await ProofValidator.ValidateReplay(Context, Result);
@@ -20,7 +20,6 @@ public class ReplayTests : DPoPProofValidatorTestBase
     }
 
     [Theory]
-    [Trait("Category", "Unit")]
     [InlineData(true, false, ClockSkew, 0)]
     [InlineData(false, true, 0, ClockSkew)]
     [InlineData(true, true, ClockSkew, ClockSkew * 2)]
@@ -28,13 +27,14 @@ public class ReplayTests : DPoPProofValidatorTestBase
     [InlineData(true, true, ClockSkew * 2, ClockSkew * 2)]
     public async Task new_proof_tokens_are_added_to_replay_cache(bool validateIat, bool validateNonce, int clientClockSkew, int serverClockSkew)
     {
-        ReplayCache.Exists(TokenIdHash).Returns(false);
+        ReplayCache.ExistsFunc = _ => false;
 
-        Options.ValidationMode = (validateIat && validateNonce) ? ExpirationValidationMode.Both
-            : validateIat ? ExpirationValidationMode.IssuedAt : ExpirationValidationMode.Nonce;
-        Options.ClientClockSkew = TimeSpan.FromSeconds(clientClockSkew);
-        Options.ServerClockSkew = TimeSpan.FromSeconds(serverClockSkew);
-        Options.ProofTokenValidityDuration = TimeSpan.FromSeconds(ValidFor);
+        Options.ProofTokenExpirationMode = (validateIat && validateNonce) ? DPoPProofExpirationMode.Both
+            : validateIat ? DPoPProofExpirationMode.IssuedAt : DPoPProofExpirationMode.Nonce;
+        Options.ProofTokenIssuedAtClockSkew = TimeSpan.FromSeconds(clientClockSkew);
+        Options.ProofTokenNonceClockSkew = TimeSpan.FromSeconds(serverClockSkew);
+        Options.ProofTokenLifetime = TimeSpan.FromSeconds(ValidFor);
+        Options.EnableReplayDetection = true;
 
         Result.TokenIdHash = TokenIdHash;
 
@@ -44,9 +44,8 @@ public class ReplayTests : DPoPProofValidatorTestBase
         var skew = validateIat && validateNonce
             ? Math.Max(clientClockSkew, serverClockSkew)
             : (validateIat ? clientClockSkew : serverClockSkew);
-        var expectedExpiration = ProofValidator.TestTimeProvider.GetUtcNow()
-            .Add(TimeSpan.FromSeconds(skew * 2))
+        var expectedExpiration = TimeSpan.FromSeconds(skew * 2)
             .Add(TimeSpan.FromSeconds(ValidFor));
-        await ReplayCache.Received().Add(TokenIdHash, expectedExpiration);
+        ReplayCache.ShouldHaveAdded(TokenIdHash, expectedExpiration);
     }
 }

@@ -11,7 +11,10 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 
+// TODO: remove pragma?
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace ConsoleResourceIndicators;
+#pragma warning restore IDE0130
 
 // TODO: Upgrade this client to remove dependancy on IWebHost & WebHostBuilder
 #pragma warning disable ASPDEPR008 // IWebHost is deprecated in net10.0
@@ -45,7 +48,7 @@ public class SystemBrowser : IBrowser
         return port;
     }
 
-    public async Task<BrowserResult> InvokeAsync(BrowserOptions options, CancellationToken cancellationToken = default)
+    public async Task<BrowserResult> InvokeAsync(BrowserOptions options, Ct ct = default)
     {
         using (var listener = new LoopbackHttpListener(Port, _path))
         {
@@ -76,7 +79,7 @@ public class SystemBrowser : IBrowser
     {
         try
         {
-            Process.Start(url);
+            _ = Process.Start(url);
         }
         catch
         {
@@ -84,15 +87,15 @@ public class SystemBrowser : IBrowser
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 url = url.Replace("&", "^&");
-                Process.Start(new ProcessStartInfo("cmd", $"/c start {url}") { CreateNoWindow = true });
+                _ = Process.Start(new ProcessStartInfo("cmd", $"/c start {url}") { CreateNoWindow = true });
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             {
-                Process.Start("xdg-open", url);
+                _ = Process.Start("xdg-open", url);
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
-                Process.Start("open", url);
+                _ = Process.Start("open", url);
             }
             else
             {
@@ -130,11 +133,11 @@ public class LoopbackHttpListener : IDisposable
         _host.Start();
     }
 
-    public void Dispose() => Task.Run(async () =>
-                                  {
-                                      await Task.Delay(500);
-                                      _host.Dispose();
-                                  });
+    public void Dispose() => _ = Task.Run(async () =>
+    {
+        await Task.Delay(500);
+        _host.Dispose();
+    });
 
     private void Configure(IApplicationBuilder app) => app.Run(async ctx =>
                                                             {
@@ -172,7 +175,7 @@ public class LoopbackHttpListener : IDisposable
             await ctx.Response.WriteAsync("<h1>You can now return to the application.</h1>");
             await ctx.Response.Body.FlushAsync();
 
-            _source.TrySetResult(value);
+            _ = _source.TrySetResult(value);
         }
         catch (Exception ex)
         {
@@ -186,10 +189,10 @@ public class LoopbackHttpListener : IDisposable
 
     public Task<string> WaitForCallbackAsync(int timeoutInSeconds = DefaultTimeout)
     {
-        Task.Run(async () =>
+        _ = Task.Run(async () =>
         {
             await Task.Delay(timeoutInSeconds * 1000);
-            _source.TrySetCanceled();
+            _ = _source.TrySetCanceled();
         });
 
         return _source.Task;

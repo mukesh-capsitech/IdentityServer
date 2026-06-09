@@ -1,25 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
 
-  <Import Project="../../src.props" />
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)..\'))" />
+  <Import Project="../src.props" />
 
   <PropertyGroup>
-    <AnalysisMode>All</AnalysisMode>
-    <Nullable>enable</Nullable>
     <PackageTags>OAuth 2.0;OpenID Connect;Security;BFF;IdentityServer;ASP.NET Core;SPA;Blazor</PackageTags>
     <Product>Duende BFF</Product>
     <MinVerTagPrefix>bff-</MinVerTagPrefix>
     <MinVerMinimumMajorMinor>2.3</MinVerMinimumMajorMinor>
     <AssemblyName>Duende.$(MSBuildProjectName)</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
-  </PropertyGroup>
 
-  <PropertyGroup>
-    <!--
-    CA1034: Nested Types are OK
-    CA2007: ConfigureAwait() is not needed in library code
-     -->
-      <NoWarn>$(NoWarn);CA1034;CA2007</NoWarn>
+    <!-- RS0026: Do not add multiple overloads with optional parameters -->
+    <NoWarn>$(NoWarn);RS0026</NoWarn>
+
+    <!-- RS0027: API with optional parameter(s) should have the most parameters amongst its public overloads -->
+    <NoWarn>$(NoWarn);RS0027</NoWarn>
+
+    <!-- IDE1006: Naming rule violation (async suffix) - pre-existing in BFF code -->
+    <NoWarn>$(NoWarn);IDE1006</NoWarn>
+
+    <!-- CS1591: Missing XML comment - not yet enforced for BFF -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
 </Project>

@@ -9,14 +9,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
-using Xunit.Abstractions;
-
-namespace Duende.AspNetCore.TestFramework;
+namespace Duende.AspNetCore.Authentication.JwtBearer.TestFramework;
 
 public class IdentityServerHost : GenericHost
 {
-    public IdentityServerHost(ITestOutputHelper testOutputHelper, string baseAddress = "https://identityserver")
-        : base(testOutputHelper, baseAddress)
+    public IdentityServerHost(string baseAddress = "https://identityserver")
+        : base(baseAddress)
     {
         OnConfigureServices += ConfigureServices;
         OnConfigure += Configure;
@@ -41,10 +39,10 @@ public class IdentityServerHost : GenericHost
 
     private void ConfigureServices(IServiceCollection services)
     {
-        services.AddRouting();
-        services.AddAuthorization();
+        _ = services.AddRouting();
+        _ = services.AddAuthorization();
 
-        services.AddIdentityServer(options =>
+        _ = services.AddIdentityServer(options =>
             {
                 options.EmitStaticAudienceClaim = true;
 
@@ -60,19 +58,19 @@ public class IdentityServerHost : GenericHost
 
     private void Configure(IApplicationBuilder app)
     {
-        app.UseRouting();
+        _ = app.UseRouting();
 
-        app.UseIdentityServer();
-        app.UseAuthorization();
+        _ = app.UseIdentityServer();
+        _ = app.UseAuthorization();
 
-        app.UseEndpoints(endpoints =>
+        _ = app.UseEndpoints(endpoints =>
         {
-            endpoints.MapGet("/account/login", context =>
+            _ = endpoints.MapGet("/account/login", context =>
             {
                 return Task.CompletedTask;
             });
 
-            endpoints.MapGet("/account/logout", async context =>
+            _ = endpoints.MapGet("/account/logout", async context =>
             {
                 // signout as if the user were prompted
                 await context.SignOutAsync();

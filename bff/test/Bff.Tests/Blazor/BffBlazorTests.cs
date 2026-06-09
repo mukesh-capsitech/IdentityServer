@@ -8,29 +8,27 @@ using Duende.Bff.Tests.Blazor.Components;
 using Duende.Bff.Tests.TestInfra;
 using Microsoft.EntityFrameworkCore;
 using UserSessionDb;
-using Xunit.Abstractions;
-
 namespace Bff.Tests.Blazor;
 
-public class BffBlazorTests(ITestOutputHelper testOutputHelper) : BffTestBase(testOutputHelper)
+public class BffBlazorTests : BffTestBase
 {
     private bool _addServerSideSessions = true;
-    public override async Task InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
         Bff.MapGetForRoot = false;
         Bff.OnConfigureServices += services =>
         {
-            services.AddRazorComponents()
+            _ = services.AddRazorComponents()
                 .AddInteractiveServerComponents()
                 .AddInteractiveWebAssemblyComponents();
 
-            services.AddCascadingAuthenticationState();
-            services.AddAntiforgery();
+            _ = services.AddCascadingAuthenticationState();
+            _ = services.AddAntiforgery();
         };
 
         Bff.OnConfigureBff += bff =>
         {
-            bff.AddBlazorServer();
+            _ = bff.AddBlazorServer();
 
             if (_addServerSideSessions)
             {
@@ -39,13 +37,13 @@ public class BffBlazorTests(ITestOutputHelper testOutputHelper) : BffTestBase(te
                     $"test-{Guid.NewGuid():N}.sqlite"
                 );
                 var connectionString = $"Data Source={dbFilePath}";
-                bff.AddEntityFrameworkServerSideSessions(options =>
+                _ = bff.AddEntityFrameworkServerSideSessions(options =>
                     options.UseSqlite(
                         connectionString,
                         dbOpts => dbOpts.MigrationsAssembly(typeof(Startup).Assembly.FullName)
                     )
                 );
-                bff.AddSessionCleanupBackgroundProcess();
+                _ = bff.AddSessionCleanupBackgroundProcess();
             }
         };
 
@@ -59,8 +57,8 @@ public class BffBlazorTests(ITestOutputHelper testOutputHelper) : BffTestBase(te
                 scope.ServiceProvider.GetRequiredService<SessionDbContext>().Database.Migrate();
             }
 
-            app.UseAntiforgery();
-            app.MapRazorComponents<App>()
+            _ = app.UseAntiforgery();
+            _ = app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode()
                 .AddInteractiveWebAssemblyRenderMode();
         };
@@ -98,7 +96,7 @@ public class BffBlazorTests(ITestOutputHelper testOutputHelper) : BffTestBase(te
     {
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
         Bff.BrowserClient.RedirectHandler.AutoFollowRedirects = false;
         var response = await Bff.BrowserClient.GetAsync("/secure");
 

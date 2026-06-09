@@ -18,7 +18,7 @@ internal sealed class UserSessionStore(
     : IUserSessionStore, IUserSessionStoreCleanup
 {
     /// <inheritdoc/>
-    public async Task CreateUserSessionAsync(UserSession session, CT ct)
+    public async Task CreateUserSessionAsync(UserSession session, Ct ct)
     {
         if (!session.PartitionKey.HasValue)
         {
@@ -34,11 +34,11 @@ internal sealed class UserSessionStore(
 
         var item = new UserSessionEntity();
         session.CopyTo(item);
-        sessionDbContext.UserSessions.Add(item);
+        _ = sessionDbContext.UserSessions.Add(item);
 
         try
         {
-            await sessionDbContext.SaveChangesAsync(ct);
+            _ = await sessionDbContext.SaveChangesAsync(ct);
         }
         catch (DbUpdateException ex)
         {
@@ -67,7 +67,7 @@ internal sealed class UserSessionStore(
     }
 
     /// <inheritdoc/>
-    public async Task DeleteUserSessionAsync(UserSessionKey key, CT ct)
+    public async Task DeleteUserSessionAsync(UserSessionKey key, Ct ct)
     {
         var userKey = key.UserKey;
         var partitionKey = key.PartitionKey;
@@ -84,10 +84,10 @@ internal sealed class UserSessionStore(
 
         logger.DeletingUserSession(LogLevel.Debug, item.SubjectId, item.SessionId);
 
-        sessionDbContext.UserSessions.Remove(item);
+        _ = sessionDbContext.UserSessions.Remove(item);
         try
         {
-            await sessionDbContext.SaveChangesAsync(ct);
+            _ = await sessionDbContext.SaveChangesAsync(ct);
         }
         catch (DbUpdateConcurrencyException ex)
         {
@@ -104,7 +104,7 @@ internal sealed class UserSessionStore(
     }
 
     /// <inheritdoc/>
-    public async Task DeleteUserSessionsAsync(PartitionKey partitionKey, UserSessionsFilter filter, CT ct)
+    public async Task DeleteUserSessionsAsync(PartitionKey partitionKey, UserSessionsFilter filter, Ct ct)
     {
         filter.Validate();
         var query = sessionDbContext.UserSessions.Where(x => x.PartitionKey == partitionKey).AsQueryable();
@@ -135,7 +135,7 @@ internal sealed class UserSessionStore(
 
         try
         {
-            await sessionDbContext.SaveChangesAsync(ct);
+            _ = await sessionDbContext.SaveChangesAsync(ct);
         }
         catch (DbUpdateConcurrencyException ex)
         {
@@ -152,7 +152,7 @@ internal sealed class UserSessionStore(
     }
 
     /// <inheritdoc/>
-    public async Task<UserSession?> GetUserSessionAsync(UserSessionKey key, CT ct)
+    public async Task<UserSession?> GetUserSessionAsync(UserSessionKey key, Ct ct)
     {
         var userKey = key.UserKey;
         var partitionKey = key.PartitionKey;
@@ -175,7 +175,7 @@ internal sealed class UserSessionStore(
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyCollection<UserSession>> GetUserSessionsAsync(PartitionKey partitionKey, UserSessionsFilter filter, CT ct)
+    public async Task<IReadOnlyCollection<UserSession>> GetUserSessionsAsync(PartitionKey partitionKey, UserSessionsFilter filter, Ct ct)
     {
         filter.Validate();
         var query = sessionDbContext.UserSessions.Where(x => x.PartitionKey == partitionKey).AsQueryable();
@@ -213,7 +213,7 @@ internal sealed class UserSessionStore(
     }
 
     /// <inheritdoc/>
-    public async Task UpdateUserSessionAsync(UserSessionKey key, UserSessionUpdate session, CT ct)
+    public async Task UpdateUserSessionAsync(UserSessionKey key, UserSessionUpdate session, Ct ct)
     {
         var userKey = key.UserKey;
         var partitionKey = key.PartitionKey;
@@ -231,11 +231,11 @@ internal sealed class UserSessionStore(
         logger.UpdatingUserSession(LogLevel.Debug, item.SubjectId, item.SessionId);
 
         session.CopyTo(item);
-        await sessionDbContext.SaveChangesAsync(ct);
+        _ = await sessionDbContext.SaveChangesAsync(ct);
     }
 
     /// <inheritdoc/>
-    public async Task<int> DeleteExpiredSessionsAsync(CT ct = default)
+    public async Task<int> DeleteExpiredSessionsAsync(Ct ct = default)
     {
         var removed = 0;
 
@@ -263,7 +263,7 @@ internal sealed class UserSessionStore(
             removed += found;
             try
             {
-                await sessionDbContext.SaveChangesAsync(ct);
+                _ = await sessionDbContext.SaveChangesAsync(ct);
             }
             catch (DbUpdateConcurrencyException ex)
             {

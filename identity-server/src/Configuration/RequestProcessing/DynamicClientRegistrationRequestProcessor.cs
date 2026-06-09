@@ -24,24 +24,32 @@ public class DynamicClientRegistrationRequestProcessor : IDynamicClientRegistrat
     protected readonly IClientConfigurationStore Store;
 
     /// <summary>
+    /// The time provider.
+    /// </summary>
+    protected readonly TimeProvider TimeProvider;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="DynamicClientRegistrationRequestProcessor"/> class.
     /// </summary>
     /// <param name="options">The IdentityServer.Configuration options.</param>
     /// <param name="store">The client configuration store.</param>
+    /// <param name="timeProvider">The time provider.</param>
     public DynamicClientRegistrationRequestProcessor(
         IdentityServerConfigurationOptions options,
-        IClientConfigurationStore store)
+        IClientConfigurationStore store,
+        TimeProvider timeProvider)
     {
         Options = options;
         Store = store;
+        TimeProvider = timeProvider;
     }
 
 
     /// <inheritdoc />
     public virtual async Task<IDynamicClientRegistrationResponse> ProcessAsync(
-        DynamicClientRegistrationContext context)
+        DynamicClientRegistrationContext context, Ct ct)
     {
-        var clientIdResult = await AddClientId(context);
+        var clientIdResult = await AddClientId(context, ct);
         if (clientIdResult is DynamicClientRegistrationError clientIdFailure)
         {
             return clientIdFailure;
@@ -64,7 +72,7 @@ public class DynamicClientRegistrationRequestProcessor : IDynamicClientRegistrat
             }
         }
 
-        await Store.AddAsync(context.Client);
+        await Store.AddAsync(context.Client, ct);
 
         return new DynamicClientRegistrationResponse(context.Request, context.Client)
         {
@@ -120,7 +128,7 @@ public class DynamicClientRegistrationRequestProcessor : IDynamicClientRegistrat
         DateTime? lifetime = Options.DynamicClientRegistration.SecretLifetime switch
         {
             null => null,
-            TimeSpan t => DateTime.UtcNow.Add(t)
+            TimeSpan t => TimeProvider.GetUtcNow().UtcDateTime.Add(t)
         };
         var secret = new Secret(plainText.ToSha256(), lifetime);
         return Task.FromResult((secret, plainText));
@@ -133,9 +141,10 @@ public class DynamicClientRegistrationRequestProcessor : IDynamicClientRegistrat
     /// <param name="context">The dynamic client registration context, which
     /// includes the client model, the DCR request, and other contextual
     /// information.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
     protected virtual Task<IStepResult> AddClientId(
-        DynamicClientRegistrationContext context)
+        DynamicClientRegistrationContext context, Ct ct)
     {
         context.Client.ClientId = CryptoRandom.CreateUniqueId();
         return StepResult.Success();

@@ -30,7 +30,7 @@ internal class BffCacheClearingHostedService(
     private ChannelWriter<BffFrontend> Writer => _channel.Writer;
     private ChannelReader<BffFrontend> Reader => _channel.Reader;
 
-    protected override async Task ExecuteAsync(CT ct)
+    protected override async Task ExecuteAsync(Ct ct)
     {
         // Subscribe to frontend changes and publish messages to the channel
         frontendCollection.OnFrontendChanged += changedFrontend =>
@@ -38,12 +38,12 @@ internal class BffCacheClearingHostedService(
             // When the frontend changes, we need to clear the cached options
             // This makes sure the (potentially) new OpenID Connect configuration
             // and cookie config is loaded
-            cookieOptionsMonitor.TryRemove(changedFrontend.CookieSchemeName);
-            oidcOptionsMonitor.TryRemove(changedFrontend.OidcSchemeName);
+            _ = cookieOptionsMonitor.TryRemove(changedFrontend.CookieSchemeName);
+            _ = oidcOptionsMonitor.TryRemove(changedFrontend.OidcSchemeName);
 
             // Duende.AccessTokenManagement also stores options. It's stored under the client name. 
             var clientCredentialsClientName = OpenIdConnectTokenManagementDefaults.ToClientName(changedFrontend.OidcSchemeName);
-            clientCredentialsCache.TryRemove(clientCredentialsClientName);
+            _ = clientCredentialsCache.TryRemove(clientCredentialsClientName);
 
             if (!Writer.TryWrite(changedFrontend))
             {
@@ -55,7 +55,7 @@ internal class BffCacheClearingHostedService(
         await ProcessFrontendChangesAsync(ct);
     }
 
-    private async Task ProcessFrontendChangesAsync(CT ct)
+    private async Task ProcessFrontendChangesAsync(Ct ct)
     {
         try
         {
@@ -77,7 +77,7 @@ internal class BffCacheClearingHostedService(
         }
     }
 
-    private async Task ProcessFrontendChangeAsync(BffFrontend changedFrontend, CT cancellationToken)
+    private async Task ProcessFrontendChangeAsync(BffFrontend changedFrontend, Ct ct)
     {
         try
         {
@@ -86,12 +86,12 @@ internal class BffCacheClearingHostedService(
             // Clear all cached entries for the client credentials cache
             // This is necessary to ensure that the new frontend's client credentials are used
             var clientCredentialsClientName = OpenIdConnectTokenManagementDefaults.ToClientName(changedFrontend.OidcSchemeName);
-            await hybridCache.RemoveByTagAsync(clientCredentialsClientName, cancellationToken);
+            await hybridCache.RemoveByTagAsync(clientCredentialsClientName, ct);
 
             // Also clear the index.html cache for the frontend
-            await hybridCache.RemoveAsync(StaticFilesHttpClient.BuildCacheKey(changedFrontend), cancellationToken);
+            await hybridCache.RemoveAsync(StaticFilesHttpClient.BuildCacheKey(changedFrontend), ct);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Expected when the service is stopping
             throw;

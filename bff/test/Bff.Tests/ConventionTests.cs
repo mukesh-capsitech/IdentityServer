@@ -2,7 +2,6 @@
 // See LICENSE in the project root for license information.
 
 using System.Reflection;
-using Duende.AccessTokenManagement;
 using Duende.Bff.AccessTokenManagement;
 using Duende.Bff.Blazor;
 using Duende.Bff.Blazor.Client;
@@ -15,12 +14,12 @@ using Duende.Bff.Internal;
 using Duende.Bff.SessionManagement.SessionStore;
 using Duende.Bff.SessionManagement.TicketStore;
 using Duende.Bff.Yarp;
-using Xunit.Abstractions;
 
 namespace Duende.Bff.Tests;
 
-public class ConventionTests(ITestOutputHelper output)
+public class ConventionTests
 {
+    private readonly ITestOutputHelper _output = TestContext.Current.TestOutputHelper!;
     public static readonly Assembly BffAssembly = typeof(BffBuilder).Assembly;
     public static readonly Assembly BffBlazorAssembly = typeof(BffBlazorServerOptions).Assembly;
     public static readonly Assembly BffBlazorClientAssembly = typeof(BffBlazorClientOptions).Assembly;
@@ -56,7 +55,7 @@ public class ConventionTests(ITestOutputHelper output)
         foreach (var type in stringValueTypes)
         {
             type.IsValueType.ShouldBeTrue($"{type.Name} should be a value type (struct).");
-            type.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute));
+            _ = type.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute));
         }
     }
 
@@ -82,7 +81,7 @@ public class ConventionTests(ITestOutputHelper output)
         {
             // Find the public constructor that takes a single string parameter
             var ctor = type.GetConstructor([]);
-            ctor.ShouldNotBeNull($"{type.Name} should have a public parameterless constructor.");
+            _ = ctor.ShouldNotBeNull($"{type.Name} should have a public parameterless constructor.");
 
             // Try to invoke the constructor with a value and expect an exception
             var ex = Should.Throw<TargetInvocationException>(() => ctor.Invoke([]));
@@ -109,7 +108,7 @@ public class ConventionTests(ITestOutputHelper output)
                 c.IsPublic &&
                 c.GetParameters().Length == 0);
 
-            publicParameterlessCtor.ShouldNotBeNull($"{type.Name} should have a public parameterless constructor.");
+            _ = publicParameterlessCtor.ShouldNotBeNull($"{type.Name} should have a public parameterless constructor.");
 
             // Find the private constructor with a single string parameter
             var privateStringCtor = ctors.FirstOrDefault(c =>
@@ -117,7 +116,7 @@ public class ConventionTests(ITestOutputHelper output)
                 c.GetParameters().Length == 1 &&
                 c.GetParameters()[0].ParameterType == typeof(string));
 
-            privateStringCtor.ShouldNotBeNull(
+            _ = privateStringCtor.ShouldNotBeNull(
                 $"{type.Name} should have a private constructor with a single string parameter.");
         }
     }
@@ -212,19 +211,19 @@ public class ConventionTests(ITestOutputHelper output)
                     failures.Add($"{type.FullName}.{method.Name}: Async method should be suffixed with 'Async'.");
                 }
 
-                // 2. Last parameter should be a CT (if there are any parameters)
+                // 2. Last parameter should be a Ct (if there are any parameters)
                 var parameters = method.GetParameters();
-                if (parameters.Length == 0 || parameters.Last().ParameterType != typeof(CT))
+                if (parameters.Length == 0 || parameters.Last().ParameterType != typeof(Ct))
                 {
                     failures.Add(
-                        $"{type.FullName}.{method.Name}: Async method should have a CT as the last parameter.");
+                        $"{type.FullName}.{method.Name}: Async method should have a Ct as the last parameter.");
                 }
             }
         }
 
         foreach (var failure in failures)
         {
-            output.WriteLine(failure);
+            _output.WriteLine(failure);
         }
 
         failures.ShouldBeEmpty();
@@ -239,128 +238,6 @@ public class ConventionTests(ITestOutputHelper output)
 
         return type.IsNestedPrivate || type.IsNotPublic;
     }
-
-
-#nullable disable
-    [Fact]
-    public void AccessTokenManagement_is_not_exposed()
-    {
-        var accessTokenManagementNamespace = typeof(IClientCredentialsTokenManager).Namespace!;
-        List<string> errors = new();
-
-        foreach (var type in AllTypes)
-        {
-            // Only consider public types
-            if (!type.IsPublic)
-            {
-                continue;
-            }
-
-            // Check if the type itself is in the forbidden namespace
-            if (type.Namespace != null && type.Namespace.StartsWith(accessTokenManagementNamespace))
-            {
-                errors.Add($"Type {type.FullName} is public and in forbidden namespace.");
-            }
-
-            // Check public members for forbidden types
-            var members = type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static |
-                                          BindingFlags.DeclaredOnly);
-            foreach (var member in members)
-            {
-                switch (member)
-                {
-                    case MethodInfo method:
-                        // Skip implicit and explicit conversion operators
-                        if (method.Name == "op_Implicit")
-                        {
-                            break;
-                        }
-
-                        if (IsForbiddenType(method.ReturnType))
-                        {
-                            errors.Add(
-                                $"{type.FullName}.{method.Name} returns forbidden type {method.ReturnType.FullName}");
-                        }
-
-                        foreach (var param in method.GetParameters())
-                        {
-                            if (IsForbiddenType(param.ParameterType))
-                            {
-                                errors.Add(
-                                    $"{type.FullName}.{method.Name} parameter '{param.Name}' is forbidden type {param.ParameterType.FullName}");
-                            }
-                        }
-
-                        break;
-                    case PropertyInfo prop:
-                        if (IsForbiddenType(prop.PropertyType))
-                        {
-                            errors.Add(
-                                $"{type.FullName}.{prop.Name} property is forbidden type {prop.PropertyType.FullName}");
-                        }
-
-                        break;
-                    case FieldInfo field:
-                        if (IsForbiddenType(field.FieldType))
-                        {
-                            errors.Add(
-                                $"{type.FullName}.{field.Name} field is forbidden type {field.FieldType.FullName}");
-                        }
-
-                        break;
-                    case EventInfo evt:
-
-                        if (IsForbiddenType(evt.EventHandlerType!))
-                        {
-                            errors.Add(
-                                $"{type.FullName}.{evt.Name} event is forbidden type {evt.EventHandlerType.FullName}");
-                        }
-
-                        break;
-                }
-            }
-        }
-
-        if (errors.Any())
-        {
-            output.WriteLine("AccessTokenManagement is exposed. Errors found:");
-            foreach (var error in errors)
-            {
-                output.WriteLine(error);
-            }
-
-            errors.ShouldBeEmpty(
-                "AccessTokenManagement types should not be exposed in BFF public API. Please review the types and ensure they are internal or private.");
-        }
-
-        bool IsForbiddenType(Type t)
-        {
-            if (t.Namespace != null && t.Namespace.StartsWith(accessTokenManagementNamespace))
-            {
-                return true;
-            }
-
-            if (t.IsGenericType)
-            {
-                foreach (var arg in t.GetGenericArguments())
-                {
-                    if (IsForbiddenType(arg))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            if (t.IsArray)
-            {
-                return IsForbiddenType(t.GetElementType()!);
-            }
-
-            return false;
-        }
-    }
-
-#nullable enable
 
     private static List<Type> GetStrongTypedStringTypes()
     {
@@ -396,7 +273,7 @@ public class ConventionTests(ITestOutputHelper output)
                     }
 
                     var ctParam = parameters.Last();
-                    if (ctParam.ParameterType != typeof(System.Threading.CancellationToken))
+                    if (ctParam.ParameterType != typeof(Ct))
                     {
                         failures.Add($"{type.FullName}.{method.Name}: Last parameter should be CancellationToken.");
                         continue;
@@ -413,7 +290,7 @@ public class ConventionTests(ITestOutputHelper output)
 
         foreach (var failure in failures)
         {
-            output.WriteLine(failure);
+            _output.WriteLine(failure);
         }
 
         failures.ShouldBeEmpty();

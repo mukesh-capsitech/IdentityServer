@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Duende.IdentityServer</PackageId>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>OpenID Connect and OAuth 2.0 Framework for ASP.NET Core</Description>
+    <AssemblyName>Duende.IdentityServer</AssemblyName>
+    <RootNamespace>Duende.IdentityServer</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Duende.Private.Licensing" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="Microsoft.IdentityModel.Tokens.Saml" />
+    <PackageReference Include="Microsoft.IdentityModel.Xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Storage\IdentityServer.Storage.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Telemetry\Tracing.cs">
+      <Link>Tracing.cs</Link>
+    </Compile>
+    <Compile Include="..\Shared\Telemetry\Telemetry.cs">
+      <Link>Telemetry.cs</Link>
+    </Compile>
+    <Compile Include="..\Shared\Extensions\StringExtensions.cs">
+      <Link>Extensions\StringExtensions.cs</Link>
+    </Compile>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Endpoints\Results\check-session-result.js" />
+    <EmbeddedResource Include="Endpoints\Results\check-session-result.js" />
+    <None Remove="Endpoints\Results\iframe-completion.js" />
+    <EmbeddedResource Include="Endpoints\Results\iframe-completion.js" />
+    <None Remove="Hosting\FederatedSignOut\federated-signout.js" />
+    <EmbeddedResource Include="Hosting\FederatedSignOut\federated-signout.js" />
+  </ItemGroup>
+
+</Project>

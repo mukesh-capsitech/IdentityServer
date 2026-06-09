@@ -68,7 +68,7 @@ internal class RemoteRouteHandler : IDisposable
 
     public void ClearTransformerCacheFor(BffFrontend frontend) => _cache.TryRemove(frontend.Name, out _);
 
-    public async Task<bool> HandleAsync(HttpContext context, CancellationToken ct)
+    public async Task<bool> HandleAsync(HttpContext context, Ct ct)
     {
         if (!_currentFrontendAccessor.TryGet(out var frontend))
         {
@@ -103,7 +103,7 @@ internal class RemoteRouteHandler : IDisposable
 
                 var destinationPrefix = remoteApi.TargetUri.ToString();
 
-                await _httpForwarder.SendAsync(context, destinationPrefix, _invoker, requestConfig,
+                _ = await _httpForwarder.SendAsync(context, destinationPrefix, _invoker, requestConfig,
                     httpTransformer, ct);
 
                 return true;

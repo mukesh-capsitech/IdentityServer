@@ -2,6 +2,7 @@
 // See LICENSE in the project root for license information.
 
 
+using System.Text.RegularExpressions;
 using Duende.IdentityModel;
 using Duende.IdentityServer;
 using Duende.IdentityServer.Configuration;
@@ -21,6 +22,7 @@ namespace UnitTests.Endpoints.Results;
 public class AuthorizeResultTests
 {
     private AuthorizeHttpWriter _subject;
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
 
     private AuthorizeResponse _response = new AuthorizeResponse();
     private IdentityServerOptions _options = new IdentityServerOptions();
@@ -45,7 +47,7 @@ public class AuthorizeResultTests
         _options.UserInteraction.ErrorUrl = "~/error";
         _options.UserInteraction.ErrorIdParameter = "errorId";
 
-        _subject = new AuthorizeHttpWriter(_options, _mockUserSession, new TestPushedAuthorizationService(), _mockErrorMessageStore, _urls, new StubClock());
+        _subject = new AuthorizeHttpWriter(_options, _mockUserSession, new TestPushedAuthorizationService(), _mockErrorMessageStore, _urls, new FakeTimeProvider());
     }
 
     [Fact]
@@ -56,7 +58,7 @@ public class AuthorizeResultTests
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
         _mockErrorMessageStore.Messages.Count.ShouldBe(1);
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         var location = _context.Response.Headers.Location.First();
         location.ShouldStartWith("https://server/error");
         var query = QueryHelpers.ParseQuery(new Uri(location).Query);
@@ -81,7 +83,7 @@ public class AuthorizeResultTests
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
         _mockUserSession.Clients.Count.ShouldBe(0);
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         var location = _context.Response.Headers.Location.First();
         location.ShouldStartWith("http://client/callback");
     }
@@ -105,7 +107,7 @@ public class AuthorizeResultTests
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
         _mockUserSession.Clients.Count.ShouldBe(0);
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         var location = _context.Response.Headers.Location.First();
         location.ShouldContain("session_state=some_session_state");
     }
@@ -126,7 +128,7 @@ public class AuthorizeResultTests
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
         _mockUserSession.Clients.Count.ShouldBe(0);
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         var location = _context.Response.Headers.Location.First();
         location.ShouldStartWith("http://client/callback");
 
@@ -165,7 +167,7 @@ public class AuthorizeResultTests
 
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         _context.Response.Headers.CacheControl.First().ShouldContain("no-store");
         _context.Response.Headers.CacheControl.First().ShouldContain("no-cache");
         _context.Response.Headers.CacheControl.First().ShouldContain("max-age=0");
@@ -187,7 +189,7 @@ public class AuthorizeResultTests
 
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         _context.Response.Headers.CacheControl.First().ShouldContain("no-store");
         _context.Response.Headers.CacheControl.First().ShouldContain("no-cache");
         _context.Response.Headers.CacheControl.First().ShouldContain("max-age=0");
@@ -224,6 +226,32 @@ public class AuthorizeResultTests
         html.ShouldContain("<base target='_self'/>");
         html.ShouldContain("<form method='post' action='http://client/callback'>");
         html.ShouldContain("<input type='hidden' name='state' value='state' />");
+    }
+
+    [Fact]
+    public async Task csp_hash_should_match_inline_script()
+    {
+        _response.Request = new ValidatedAuthorizeRequest
+        {
+            ClientId = "client",
+            ResponseMode = OidcConstants.ResponseModes.FormPost,
+            RedirectUri = "http://client/callback",
+            State = "state"
+        };
+
+        await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
+
+        _context.Response.StatusCode.ShouldBe(200);
+        _context.Response.ContentType.ShouldStartWith("text/html");
+        _context.Response.Body.Seek(0, SeekOrigin.Begin);
+        using var rdr = new StreamReader(_context.Response.Body);
+        var html = await rdr.ReadToEndAsync();
+
+        var match = Regex.Match(html, "<script>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        match.Success.ShouldBeTrue();
+
+        var scriptSha256 = "sha256-" + match.Groups[1].Value.ToSha256();
+        IdentityServerConstants.ContentSecurityPolicyHashes.AuthorizeScript.ShouldContain(scriptSha256);
     }
 
     [Fact]
@@ -286,7 +314,7 @@ public class AuthorizeResultTests
 
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         var location = _context.Response.Headers.Location.First();
         location.ShouldStartWith("http://client/callback");
         location.ShouldContain("#_");
@@ -318,12 +346,12 @@ public class AuthorizeResultTests
 
         await _subject.WriteHttpResponse(new AuthorizeResult(_response), _context);
 
-        _context.Response.StatusCode.ShouldBe(302);
+        _context.Response.StatusCode.ShouldBe(StatusCodes.Status303SeeOther);
         var location = _context.Response.Headers.Location.First();
         var queryString = new Uri(location).Query;
         var queryParams = QueryHelpers.ParseQuery(queryString);
         var errorId = queryParams.First(kvp => kvp.Key == _options.UserInteraction.ErrorIdParameter).Value;
-        var errorMessage = await _mockErrorMessageStore.ReadAsync(errorId);
+        var errorMessage = await _mockErrorMessageStore.ReadAsync(errorId, _ct);
         errorMessage.Data.RedirectUri.ShouldBeNull();
         errorMessage.Data.ResponseMode.ShouldBeNull();
     }

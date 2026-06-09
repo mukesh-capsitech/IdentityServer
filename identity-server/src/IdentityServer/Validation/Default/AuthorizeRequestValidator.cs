@@ -1,12 +1,14 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
+#nullable enable
 
 using System.Collections.Specialized;
 using System.Security.Claims;
 using Duende.IdentityModel;
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Extensions;
+using Duende.IdentityServer.Licensing;
 using Duende.IdentityServer.Licensing.V2;
 using Duende.IdentityServer.Licensing.V2.Diagnostics;
 using Duende.IdentityServer.Logging;
@@ -28,6 +30,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
     private readonly IResourceValidator _resourceValidator;
     private readonly IUserSession _userSession;
     private readonly IRequestObjectValidator _requestObjectValidator;
+    private readonly IdentityServerLicenseValidator _licenseValidator;
     private readonly LicenseUsageTracker _licenseUsage;
     private readonly ClientLoadedTracker _clientLoadedTracker;
     private readonly ResourceLoadedTracker _resourceLoadedTracker;
@@ -46,6 +49,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         IResourceValidator resourceValidator,
         IUserSession userSession,
         IRequestObjectValidator requestObjectValidator,
+        IdentityServerLicenseValidator licenseValidator,
         LicenseUsageTracker licenseUsage,
         ClientLoadedTracker clientLoadedTracker,
         ResourceLoadedTracker resourceLoadedTracker,
@@ -58,6 +62,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         _uriValidator = uriValidator;
         _resourceValidator = resourceValidator;
         _requestObjectValidator = requestObjectValidator;
+        _licenseValidator = licenseValidator;
         _userSession = userSession;
         _licenseUsage = licenseUsage;
         _clientLoadedTracker = clientLoadedTracker;
@@ -65,9 +70,40 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         _sanitizedLogger = sanitizedLogger;
     }
 
+    internal AuthorizeRequestValidator(
+        IdentityServerOptions options,
+        IIssuerNameService issuerNameService,
+        IClientStore clients,
+        ICustomAuthorizeRequestValidator customValidator,
+        IRedirectUriValidator uriValidator,
+        IResourceValidator resourceValidator,
+        IUserSession userSession,
+        IRequestObjectValidator requestObjectValidator,
+        LicenseUsageTracker licenseUsage,
+        ClientLoadedTracker clientLoadedTracker,
+        ResourceLoadedTracker resourceLoadedTracker,
+        SanitizedLogger<AuthorizeRequestValidator> sanitizedLogger)
+        : this(
+            options,
+            issuerNameService,
+            clients,
+            customValidator,
+            uriValidator,
+            resourceValidator,
+            userSession,
+            requestObjectValidator,
+            IdentityServerLicenseValidator.CreateForTests(),
+            licenseUsage,
+            clientLoadedTracker,
+            resourceLoadedTracker,
+            sanitizedLogger)
+    {
+    }
+
     public async Task<AuthorizeRequestValidationResult> ValidateAsync(
         NameValueCollection parameters,
-        ClaimsPrincipal subject = null,
+        Ct ct,
+        ClaimsPrincipal? subject = null,
         AuthorizeRequestType authorizeRequestType = AuthorizeRequestType.Authorize)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("AuthorizeRequestValidator.Validate");
@@ -77,7 +113,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         var request = new ValidatedAuthorizeRequest
         {
             Options = _options,
-            IssuerName = await _issuerNameService.GetCurrentAsync(),
+            IssuerName = await _issuerNameService.GetCurrentAsync(ct),
             Subject = subject ?? Principal.Anonymous,
             Raw = parameters ?? throw new ArgumentNullException(nameof(parameters)),
             AuthorizeRequestType = authorizeRequestType
@@ -92,21 +128,21 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
 
         // load client_id
         // client_id must always be present on the request
-        var loadClientResult = await LoadClientAsync(request);
+        var loadClientResult = await LoadClientAsync(request, ct);
         if (loadClientResult.IsError)
         {
             return loadClientResult;
         }
 
         // load request object
-        var roLoadResult = await _requestObjectValidator.LoadRequestObjectAsync(request);
+        var roLoadResult = await _requestObjectValidator.LoadRequestObjectAsync(request, ct);
         if (roLoadResult.IsError)
         {
             return roLoadResult;
         }
 
         // validate request object
-        var roValidationResult = await _requestObjectValidator.ValidateRequestObjectAsync(request);
+        var roValidationResult = await _requestObjectValidator.ValidateRequestObjectAsync(request, ct);
         if (roValidationResult.IsError)
         {
             return roValidationResult;
@@ -120,7 +156,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         }
 
         // validate client_id and redirect_uri
-        var clientResult = await ValidateClientAsync(request);
+        var clientResult = await ValidateClientAsync(request, ct);
         if (clientResult.IsError)
         {
             return clientResult;
@@ -134,14 +170,14 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         }
 
         // scope, scope restrictions and plausibility, and resource indicators
-        var scopeResult = await ValidateScopeAndResourceAsync(request);
+        var scopeResult = await ValidateScopeAndResourceAsync(request, ct);
         if (scopeResult.IsError)
         {
             return scopeResult;
         }
 
         // nonce, prompt, acr_values, login_hint etc.
-        var optionalResult = await ValidateOptionalParametersAsync(request);
+        var optionalResult = await ValidateOptionalParametersAsync(request, ct);
         if (optionalResult.IsError)
         {
             return optionalResult;
@@ -153,20 +189,20 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         {
             Result = new AuthorizeRequestValidationResult(request)
         };
-        await _customValidator.ValidateAsync(context);
+        await _customValidator.ValidateAsync(context, ct);
 
         var customResult = context.Result;
         if (customResult.IsError)
         {
             LogError("Error in custom validation", customResult.Error, request);
-            return Invalid(request, customResult.Error, customResult.ErrorDescription);
+            return Invalid(request, customResult.Error ?? OidcConstants.AuthorizeErrors.InvalidRequest, customResult.ErrorDescription);
         }
 
         _sanitizedLogger.LogTrace("Authorize request protocol validation successful");
 
         _licenseUsage.ClientUsed(request.ClientId);
         _clientLoadedTracker.TrackClientLoaded(request.Client);
-        IdentityServerLicenseValidator.Instance.ValidateClient(request.ClientId);
+        _licenseValidator.ValidateClient(request.ClientId);
         _resourceLoadedTracker.TrackResources(request.ValidatedResources.Resources);
 
         return Valid(request);
@@ -194,7 +230,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         return Valid(request);
     }
 
-    private async Task<AuthorizeRequestValidationResult> LoadClientAsync(ValidatedAuthorizeRequest request)
+    private async Task<AuthorizeRequestValidationResult> LoadClientAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         //////////////////////////////////////////////////////////
         // client_id must be present
@@ -207,12 +243,12 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
             return Invalid(request, description: "Invalid client_id");
         }
 
-        request.ClientId = clientId;
+        request.ClientId = clientId!;
 
         //////////////////////////////////////////////////////////
         // check for valid client
         //////////////////////////////////////////////////////////
-        var client = await _clients.FindEnabledClientByIdAsync(request.ClientId);
+        var client = await _clients.FindEnabledClientByIdAsync(request.ClientId, ct);
         if (client == null)
         {
             LogError("Unknown client or not enabled", request.ClientId, request);
@@ -224,7 +260,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         return Valid(request);
     }
 
-    private async Task<AuthorizeRequestValidationResult> ValidateClientAsync(ValidatedAuthorizeRequest request)
+    private async Task<AuthorizeRequestValidationResult> ValidateClientAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         //////////////////////////////////////////////////////////
         // check request object requirement
@@ -248,7 +284,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
             return Invalid(request, description: "Invalid redirect_uri");
         }
 
-        if (!redirectUri.IsUri())
+        if (!redirectUri!.IsUri())
         {
             LogError("malformed redirect_uri", redirectUri, request);
             return Invalid(request, description: "Invalid redirect_uri");
@@ -266,14 +302,14 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         //////////////////////////////////////////////////////////
         // check if redirect_uri is valid
         //////////////////////////////////////////////////////////
-        var uriContext = new RedirectUriValidationContext(redirectUri, request);
-        if (await _uriValidator.IsRedirectUriValidAsync(uriContext) == false)
+        var uriContext = new RedirectUriValidationContext(redirectUri!, request);
+        if (await _uriValidator.IsRedirectUriValidAsync(uriContext, ct) == false)
         {
             LogError("Invalid redirect_uri", redirectUri, request);
             return Invalid(request, OidcConstants.AuthorizeErrors.InvalidRequest, "Invalid redirect_uri");
         }
 
-        request.RedirectUri = redirectUri;
+        request.RedirectUri = redirectUri!;
 
         return Valid(request);
     }
@@ -329,6 +365,36 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         request.ResponseMode = Constants.AllowedResponseModesForGrantType[request.GrantType].First();
 
         //////////////////////////////////////////////////////////
+        // check response_mode parameter and set response_mode
+        //////////////////////////////////////////////////////////
+
+        // check if response_mode parameter is present and valid
+        // NOTE: this is intentionally done before the grant-type and PKCE checks below so that
+        // error responses produced by those checks already carry the client's requested
+        // response_mode rather than the flow default.
+        var responseMode = request.Raw.Get(OidcConstants.AuthorizeRequest.ResponseMode);
+        if (responseMode.IsPresent())
+        {
+            if (Constants.SupportedResponseModes.Contains(responseMode))
+            {
+                if (Constants.AllowedResponseModesForGrantType[request.GrantType].Contains(responseMode))
+                {
+                    request.ResponseMode = responseMode;
+                }
+                else
+                {
+                    LogError("Invalid response_mode for response_type", responseMode, request);
+                    return Invalid(request, OidcConstants.AuthorizeErrors.InvalidRequest, description: "Invalid response_mode for response_type");
+                }
+            }
+            else
+            {
+                LogError("Unsupported response_mode", responseMode, request);
+                return Invalid(request, OidcConstants.AuthorizeErrors.UnsupportedResponseType, description: "Invalid response_mode");
+            }
+        }
+
+        //////////////////////////////////////////////////////////
         // check if flow is allowed at authorize endpoint
         //////////////////////////////////////////////////////////
         if (!Constants.AllowedGrantTypesForAuthorizeEndpoint.Contains(request.GrantType))
@@ -352,33 +418,6 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
             if (proofKeyResult.IsError)
             {
                 return proofKeyResult;
-            }
-        }
-
-        //////////////////////////////////////////////////////////
-        // check response_mode parameter and set response_mode
-        //////////////////////////////////////////////////////////
-
-        // check if response_mode parameter is present and valid
-        var responseMode = request.Raw.Get(OidcConstants.AuthorizeRequest.ResponseMode);
-        if (responseMode.IsPresent())
-        {
-            if (Constants.SupportedResponseModes.Contains(responseMode))
-            {
-                if (Constants.AllowedResponseModesForGrantType[request.GrantType].Contains(responseMode))
-                {
-                    request.ResponseMode = responseMode;
-                }
-                else
-                {
-                    LogError("Invalid response_mode for response_type", responseMode, request);
-                    return Invalid(request, OidcConstants.AuthorizeErrors.InvalidRequest, description: "Invalid response_mode for response_type");
-                }
-            }
-            else
-            {
-                LogError("Unsupported response_mode", responseMode, request);
-                return Invalid(request, OidcConstants.AuthorizeErrors.UnsupportedResponseType, description: "Invalid response_mode");
             }
         }
 
@@ -470,7 +509,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         return Valid(request);
     }
 
-    private async Task<AuthorizeRequestValidationResult> ValidateScopeAndResourceAsync(ValidatedAuthorizeRequest request)
+    private async Task<AuthorizeRequestValidationResult> ValidateScopeAndResourceAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         //////////////////////////////////////////////////////////
         // scope must be present
@@ -505,11 +544,20 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
             }
         }
 
-
         //////////////////////////////////////////////////////////
         // check for resource indicators and valid format
         //////////////////////////////////////////////////////////
         var resourceIndicators = request.Raw.GetValues(OidcConstants.AuthorizeRequest.Resource);
+
+        _licenseUsage.ResourceIndicatorsUsed(resourceIndicators!);
+        if (resourceIndicators is { Length: > 0 })
+        {
+            if (!_licenseValidator.ValidateResourceIsolation())
+            {
+                resourceIndicators = [];
+            }
+        }
+
         if (resourceIndicators == null)
         {
             request.RequestedResourceIndicators = [];
@@ -544,7 +592,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
             Client = request.Client,
             Scopes = request.RequestedScopes,
             ResourceIndicators = resourceIndicators,
-        });
+        }, ct);
 
         if (!validatedResources.Succeeded)
         {
@@ -558,9 +606,6 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
                 return Invalid(request, OidcConstants.AuthorizeErrors.InvalidScope, "Invalid scope");
             }
         }
-
-        _licenseUsage.ResourceIndicatorsUsed(resourceIndicators);
-        IdentityServerLicenseValidator.Instance.ValidateResourceIndicators(resourceIndicators);
 
         if (validatedResources.Resources.IdentityResources.Count > 0 && !request.IsOpenIdRequest)
         {
@@ -612,7 +657,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         return Valid(request);
     }
 
-    private async Task<AuthorizeRequestValidationResult> ValidateOptionalParametersAsync(ValidatedAuthorizeRequest request)
+    private async Task<AuthorizeRequestValidationResult> ValidateOptionalParametersAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         //////////////////////////////////////////////////////////
         // check nonce
@@ -793,7 +838,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         //////////////////////////////////////////////////////////
         if (request.Subject.IsAuthenticated())
         {
-            var sessionId = await _userSession.GetSessionIdAsync();
+            var sessionId = await _userSession.GetSessionIdAsync(ct);
             if (sessionId.IsPresent())
             {
                 request.SessionId = sessionId;
@@ -837,7 +882,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         return true;
     }
 
-    private static AuthorizeRequestValidationResult Invalid(ValidatedAuthorizeRequest request, string error = OidcConstants.AuthorizeErrors.InvalidRequest, string description = null) => new AuthorizeRequestValidationResult(request, error, description);
+    private static AuthorizeRequestValidationResult Invalid(ValidatedAuthorizeRequest request, string error = OidcConstants.AuthorizeErrors.InvalidRequest, string? description = null) => new AuthorizeRequestValidationResult(request, error, description);
 
     private static AuthorizeRequestValidationResult Valid(ValidatedAuthorizeRequest request) => new AuthorizeRequestValidationResult(request);
 
@@ -847,7 +892,7 @@ internal class AuthorizeRequestValidator : IAuthorizeRequestValidator
         _sanitizedLogger.LogError(message + "\n{@requestDetails}", requestDetails);
     }
 
-    private void LogError(string message, string detail, ValidatedAuthorizeRequest request)
+    private void LogError(string message, string? detail, ValidatedAuthorizeRequest request)
     {
         var requestDetails = new AuthorizeRequestValidationLog(request, _options.Logging.AuthorizeRequestSensitiveValuesFilter);
         _sanitizedLogger.LogError(message + ": {detail}\n{@requestDetails}", detail, requestDetails);

@@ -17,11 +17,12 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
     private IdentityServerOptions _options = new IdentityServerOptions();
     private Duende.IdentityServer.ResponseHandling.AuthorizeInteractionResponseGenerator _subject;
     private MockConsentService _mockConsentService = new MockConsentService();
-    private StubClock _clock = new StubClock();
+    private FakeTimeProvider _timeProvider = new FakeTimeProvider();
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
 
     public AuthorizeInteractionResponseGeneratorTests_Login() => _subject = new Duende.IdentityServer.ResponseHandling.AuthorizeInteractionResponseGenerator(
             _options,
-            _clock,
+            _timeProvider,
             TestLogger.Create<Duende.IdentityServer.ResponseHandling.AuthorizeInteractionResponseGenerator>(),
             _mockConsentService,
             new MockProfileService());
@@ -35,7 +36,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             Subject = Principal.Anonymous
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -54,7 +55,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }.CreatePrincipal()
         };
 
-        var result = await _subject.ProcessInteractionAsync(request);
+        var result = await _subject.ProcessInteractionAsync(request, null, _ct);
 
         result.IsLogin.ShouldBeFalse();
     }
@@ -78,7 +79,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeFalse();
     }
@@ -103,7 +104,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -124,7 +125,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }.CreatePrincipal()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeFalse();
     }
@@ -145,7 +146,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }.CreatePrincipal()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -163,11 +164,11 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             Subject = new IdentityServerUser("123")
             {
                 IdentityProvider = "local",
-                AuthenticationTime = _clock.UtcNow.UtcDateTime.Subtract(TimeSpan.FromSeconds(10))
+                AuthenticationTime = _timeProvider.GetUtcNow().UtcDateTime.Subtract(TimeSpan.FromSeconds(10))
             }.CreatePrincipal()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeFalse();
     }
@@ -185,11 +186,11 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             Subject = new IdentityServerUser("123")
             {
                 IdentityProvider = "local",
-                AuthenticationTime = _clock.UtcNow.UtcDateTime.Subtract(TimeSpan.FromSeconds(3700))
+                AuthenticationTime = _timeProvider.GetUtcNow().UtcDateTime.Subtract(TimeSpan.FromSeconds(3700))
             }.CreatePrincipal()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -210,7 +211,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }.CreatePrincipal()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -226,7 +227,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             Raw = new NameValueCollection()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -242,7 +243,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             Raw = new NameValueCollection()
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         result.IsLogin.ShouldBeTrue();
     }
@@ -261,7 +262,7 @@ public class AuthorizeInteractionResponseGeneratorTests_Login
             }
         };
 
-        var result = await _subject.ProcessLoginAsync(request);
+        var result = await _subject.ProcessLoginAsync(request, _ct);
 
         request.Raw.AllKeys.ShouldContain(Constants.ProcessedPrompt);
     }

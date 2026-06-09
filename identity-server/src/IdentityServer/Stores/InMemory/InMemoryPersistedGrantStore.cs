@@ -16,7 +16,7 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
     private readonly ConcurrentDictionary<string, PersistedGrant> _repository = new ConcurrentDictionary<string, PersistedGrant>();
 
     /// <inheritdoc/>
-    public Task StoreAsync(PersistedGrant grant)
+    public Task StoreAsync(PersistedGrant grant, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryPersistedGrantStoreResponseGenerator.Store");
 
@@ -26,7 +26,7 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
     }
 
     /// <inheritdoc/>
-    public Task<PersistedGrant> GetAsync(string key)
+    public Task<PersistedGrant> GetAsync(string key, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryPersistedGrantStoreResponseGenerator.Get");
 
@@ -39,7 +39,7 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
     }
 
     /// <inheritdoc/>
-    public Task<IEnumerable<PersistedGrant>> GetAllAsync(PersistedGrantFilter filter)
+    public Task<IReadOnlyCollection<PersistedGrant>> GetAllAsync(PersistedGrantFilter filter, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryPersistedGrantStoreResponseGenerator.GetAll");
 
@@ -47,11 +47,11 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
 
         var items = Filter(filter);
 
-        return Task.FromResult(items);
+        return Task.FromResult<IReadOnlyCollection<PersistedGrant>>(items);
     }
 
     /// <inheritdoc/>
-    public Task RemoveAsync(string key)
+    public Task RemoveAsync(string key, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryPersistedGrantStoreResponseGenerator.Remove");
 
@@ -61,7 +61,7 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
     }
 
     /// <inheritdoc/>
-    public Task RemoveAllAsync(PersistedGrantFilter filter)
+    public Task RemoveAllAsync(PersistedGrantFilter filter, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryPersistedGrantStoreResponseGenerator.RemoveAll");
 
@@ -77,13 +77,13 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
         return Task.CompletedTask;
     }
 
-    private IEnumerable<PersistedGrant> Filter(PersistedGrantFilter filter)
+    private PersistedGrant[] Filter(PersistedGrantFilter filter)
     {
         var query =
             from item in _repository
             select item.Value;
 
-        if (filter.ClientIds != null)
+        if (filter.ClientIds.Count > 0)
         {
             var ids = filter.ClientIds.ToList();
             if (!string.IsNullOrWhiteSpace(filter.ClientId))
@@ -106,7 +106,7 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
             query = query.Where(x => x.SubjectId == filter.SubjectId);
         }
 
-        if (filter.Types != null)
+        if (filter.Types.Count > 0)
         {
             var types = filter.Types.ToList();
             if (!string.IsNullOrWhiteSpace(filter.Type))
@@ -120,7 +120,7 @@ public class InMemoryPersistedGrantStore : IPersistedGrantStore
             query = query.Where(x => x.Type == filter.Type);
         }
 
-        var items = query.ToArray().AsEnumerable();
+        var items = query.ToArray();
         return items;
     }
 }

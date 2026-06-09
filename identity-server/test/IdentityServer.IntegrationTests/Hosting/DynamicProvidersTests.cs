@@ -8,10 +8,12 @@ using Duende.IdentityServer.Hosting.DynamicProviders;
 using Duende.IdentityServer.IntegrationTests.TestFramework;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
+using Duende.IdentityServer.Services.Default;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -19,6 +21,7 @@ namespace Duende.IdentityServer.IntegrationTests.Hosting;
 
 public class DynamicProvidersTests
 {
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
     private GenericHost _host;
     private GenericHost _idp1;
     private GenericHost _idp2;
@@ -85,7 +88,7 @@ public class DynamicProvidersTests
             app.MapGet("/account/logout", async ctx =>
             {
                 var isis = ctx.RequestServices.GetRequiredService<IIdentityServerInteractionService>();
-                var logoutCtx = await isis.GetLogoutContextAsync(ctx.Request.Query["logoutId"]);
+                var logoutCtx = await isis.GetLogoutContextAsync(ctx.Request.Query["logoutId"], ctx.RequestAborted);
                 Idp1FrontChannelLogoutUri = logoutCtx.SignOutIFrameUrl;
                 await ctx.SignOutAsync();
             });
@@ -258,7 +261,6 @@ public class DynamicProvidersTests
         response.Headers.Location.ToString().ShouldStartWith("https://idp2/connect/authorize");
     }
 
-#if NET5_0_OR_GREATER
     // the cookie processing in this workflow requires updates to .NET5 for our test browser and cookie container
     // https://github.com/dotnet/runtime/issues/26776
 
@@ -321,8 +323,8 @@ public class DynamicProvidersTests
         var redirectUri = response.Headers.Location.ToString();
         redirectUri.ShouldStartWith("https://server/federation/idp1/signin");
 
-        var cache = _host.Resolve<ICache<IdentityProvider>>() as DefaultCache<IdentityProvider>;
-        await cache.RemoveAsync("test");
+        var cache = _host.Resolve<HybridCache>(ServiceProviderKeys.ConfigurationStoreCache);
+        await cache.RemoveAsync(CacheKey.For<IdentityProvider>("idp1"), _ct);
 
         response = await _host.BrowserClient.GetAsync(redirectUri);
 
@@ -372,7 +374,7 @@ public class DynamicProvidersTests
         response = await _host.BrowserClient.GetAsync(_host.Url("/user"));
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
-#endif
+
 
     [Theory]
     [ClassData(typeof(DynamicProviderConfigurationData))]
@@ -407,8 +409,8 @@ public class DynamicProvidersTests
     {
         public DynamicProviderConfigurationData()
         {
-            Add(new("Default PathPrefix", _ => { }));
-            Add(new("PathPrefix Callback",
+            Add(new DynamicProviderTestScenario("Default PathPrefix", _ => { }));
+            Add(new DynamicProviderTestScenario("PathPrefix Callback",
                 options => options.DynamicProviders.PathMatchingCallback = ctx =>
                 {
                     if (ctx.Request.Path.StartsWithSegments("/federation/idp1", StringComparison.InvariantCulture))

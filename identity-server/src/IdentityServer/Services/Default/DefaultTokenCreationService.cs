@@ -28,9 +28,9 @@ public class DefaultTokenCreationService : ITokenCreationService
     protected readonly ILogger Logger;
 
     /// <summary>
-    ///  The clock
+    ///  The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// The options
@@ -40,37 +40,31 @@ public class DefaultTokenCreationService : ITokenCreationService
     /// <summary>
     /// Initializes a new instance of the <see cref="DefaultTokenCreationService"/> class.
     /// </summary>
-    /// <param name="clock">The options.</param>
+    /// <param name="timeProvider">The time provider.</param>
     /// <param name="keys">The keys.</param>
     /// <param name="options">The options.</param>
     /// <param name="logger">The logger.</param>
     public DefaultTokenCreationService(
-        IClock clock,
+        TimeProvider timeProvider,
         IKeyMaterialService keys,
         IdentityServerOptions options,
         ILogger<DefaultTokenCreationService> logger)
     {
-        Clock = clock;
+        TimeProvider = timeProvider;
         Keys = keys;
         Options = options;
         Logger = logger;
     }
 
-    /// <summary>
-    /// Creates the token.
-    /// </summary>
-    /// <param name="token">The token.</param>
-    /// <returns>
-    /// A protected and serialized security token
-    /// </returns>
-    public virtual async Task<string> CreateTokenAsync(Token token)
+    /// <inheritdoc/>
+    public virtual async Task<string> CreateTokenAsync(Token token, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultTokenCreationService.CreateToken");
 
         var payload = await CreatePayloadAsync(token);
         var headerElements = await CreateHeaderElementsAsync(token);
 
-        return await CreateJwtAsync(token, payload, headerElements);
+        return await CreateJwtAsync(token, payload, headerElements, ct);
     }
 
     /// <summary>
@@ -80,7 +74,7 @@ public class DefaultTokenCreationService : ITokenCreationService
     /// <returns></returns>
     protected virtual Task<string> CreatePayloadAsync(Token token)
     {
-        var payload = token.CreateJwtPayloadDictionary(Options, Clock, Logger);
+        var payload = token.CreateJwtPayloadDictionary(Options, TimeProvider, Logger);
         return Task.FromResult(JsonSerializer.Serialize(payload));
     }
 
@@ -121,14 +115,15 @@ public class DefaultTokenCreationService : ITokenCreationService
     /// <param name="token"></param>
     /// <param name="payload"></param>
     /// <param name="headerElements"></param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
     /// <exception cref="InvalidOperationException"></exception>
     protected virtual async Task<string> CreateJwtAsync(Token token, string payload,
-        Dictionary<string, object> headerElements)
+        Dictionary<string, object> headerElements, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultTokenCreationService.CreateJwt");
 
-        var credential = await Keys.GetSigningCredentialsAsync(token.AllowedSigningAlgorithms);
+        var credential = await Keys.GetSigningCredentialsAsync(token.AllowedSigningAlgorithms, ct);
 
         if (credential == null)
         {

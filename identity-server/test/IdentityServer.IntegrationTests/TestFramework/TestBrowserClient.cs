@@ -23,7 +23,7 @@ public class TestBrowserClient : HttpClient
         {
         }
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, Ct ct)
         {
             CurrentUri = request.RequestUri;
             var cookieHeader = CookieContainer.GetCookieHeader(request.RequestUri);
@@ -32,7 +32,7 @@ public class TestBrowserClient : HttpClient
                 request.Headers.Add("Cookie", cookieHeader);
             }
 
-            var response = await base.SendAsync(request, cancellationToken);
+            var response = await base.SendAsync(request, ct);
 
             if (response.Headers.Contains("Set-Cookie"))
             {
@@ -75,7 +75,7 @@ public class TestBrowserClient : HttpClient
 
     public async Task FollowRedirectAsync()
     {
-        LastResponse.StatusCode.ShouldBe(HttpStatusCode.Found);
+        LastResponse.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         var location = LastResponse.Headers.Location.ToString();
         await GetAsync(location);
     }

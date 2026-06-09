@@ -4,7 +4,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+// TODO: remove pragma?
+#pragma warning disable IDE0130 // Namespace does not match folder structure
 namespace Api.Isolated;
+#pragma warning restore IDE0130
 
 [Authorize("RequireInteractiveUser")]
 public class ToDoController : ControllerBase
@@ -79,7 +82,7 @@ public class ToDoController : ControllerBase
             return NotFound();
         }
 
-        Data.Remove(item);
+        _ = Data.Remove(item);
         _logger.LogInformation("Delete {id}", id);
 
         return NoContent();

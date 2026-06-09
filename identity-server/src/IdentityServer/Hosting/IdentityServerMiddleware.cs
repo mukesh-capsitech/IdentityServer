@@ -5,6 +5,7 @@
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Events;
 using Duende.IdentityServer.Extensions;
+using Duende.IdentityServer.Licensing;
 using Duende.IdentityServer.Licensing.V2;
 using Duende.IdentityServer.Logging;
 using Duende.IdentityServer.Services;
@@ -28,7 +29,9 @@ public class IdentityServerMiddleware
     /// </summary>
     /// <param name="next">The next.</param>
     /// <param name="logger">The logger.</param>
-    public IdentityServerMiddleware(RequestDelegate next, ILogger<IdentityServerMiddleware> logger)
+    public IdentityServerMiddleware(
+        RequestDelegate next,
+        ILogger<IdentityServerMiddleware> logger)
     {
         _next = next;
         _sanitizedLogger = new SanitizedLogger<IdentityServerMiddleware>(logger);
@@ -56,15 +59,20 @@ public class IdentityServerMiddleware
     {
         // this will check the authentication session and from it emit the check session
         // cookie needed from JS-based signout clients.
-        await userSession.EnsureSessionIdCookieAsync();
+        await userSession.EnsureSessionIdCookieAsync(context.RequestAborted);
 
         context.Response.OnStarting(async () =>
         {
-            if (context.TryGetExpiredUserSession(out var expiredUserSession))
+            // When a user explicitly logs out, IdentityServerAuthenticationService.SignOutAsync
+            // already triggers backchannel logout and sets the BackChannelLogoutTriggered flag.
+            // We must check that flag here to avoid sending a duplicate notification, because
+            // ServerSideTicketStore.RemoveAsync unconditionally sets the expired session flag
+            // for any session removal — including explicit logout, not just actual expiration.
+            if (context.TryGetExpiredUserSession(out var expiredUserSession) && !context.GetBackChannelLogoutTriggered())
             {
                 _sanitizedLogger.LogDebug("Detected expired session removed; processing post-expiration cleanup.");
 
-                await sessionCoordinationService.ProcessExpirationAsync(expiredUserSession);
+                await sessionCoordinationService.ProcessExpirationAsync(expiredUserSession, context.RequestAborted);
             }
         });
 
@@ -90,10 +98,11 @@ public class IdentityServerMiddleware
                     using var activity = Tracing.BasicActivitySource.StartActivity("IdentityServerProtocolRequest");
                     activity?.SetTag(Tracing.Properties.EndpointType, endpointType);
 
-                    var issuer = await issuerNameService.GetCurrentAsync();
+                    var issuer = await issuerNameService.GetCurrentAsync(context.RequestAborted);
                     var licenseUsage = context.RequestServices.GetRequiredService<LicenseUsageTracker>();
                     licenseUsage.IssuerUsed(issuer);
-                    IdentityServerLicenseValidator.Instance.ValidateIssuer(issuer);
+                    var licenseValidator = context.RequestServices.GetRequiredService<IdentityServerLicenseValidator>();
+                    licenseValidator.ValidateIssuer(issuer);
 
                     _sanitizedLogger.LogInformation("Invoking IdentityServer endpoint: {endpointType} for {url}", endpointType, requestPath);
 
@@ -115,7 +124,7 @@ public class IdentityServerMiddleware
         }
         catch (Exception ex) when (options.Logging.InvokeUnhandledExceptionLoggingFilter(context, ex) is not false)
         {
-            await events.RaiseAsync(new UnhandledExceptionEvent(ex));
+            await events.RaiseAsync(new UnhandledExceptionEvent(ex), context.RequestAborted);
             Telemetry.Metrics.UnHandledException(ex);
             _sanitizedLogger.LogCritical(ex, "Unhandled exception: {exception}", ex.Message);
 

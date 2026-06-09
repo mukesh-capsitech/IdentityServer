@@ -22,12 +22,12 @@ public class RoutingMessageHandler : HttpMessageHandler
     {
         var endpoint = new HostHandler(handler);
         var host = $"{hostHeaderValue.Host}:{hostHeaderValue.Port}";
-        _hosts.TryAdd(host, endpoint);
+        _ = _hosts.TryAdd(host, endpoint);
     }
 
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
-        CT ct)
+        Ct ct)
     {
         var host = $"{request.RequestUri?.Host}:{request.RequestUri?.Port}";
 
@@ -46,7 +46,7 @@ public class RoutingMessageHandler : HttpMessageHandler
     {
         internal Task<HttpResponseMessage> SuppressedSend(
             HttpRequestMessage request,
-            CT ct)
+            Ct ct)
         {
             Task<HttpResponseMessage> t;
             if (ExecutionContext.IsFlowSuppressed())

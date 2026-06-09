@@ -21,7 +21,7 @@ public class KeyManager : IKeyManager
     private readonly ISigningKeyStore _store;
     private readonly ISigningKeyStoreCache _cache;
     private readonly ISigningKeyProtector _protector;
-    private readonly IClock _clock;
+    private readonly TimeProvider _timeProvider;
     private readonly IConcurrencyLock<KeyManager> _newKeyLock;
     private readonly ILogger<KeyManager> _logger;
     private readonly IIssuerNameService _issuerNameService;
@@ -33,7 +33,7 @@ public class KeyManager : IKeyManager
     /// <param name="store"></param>
     /// <param name="cache"></param>
     /// <param name="protector"></param>
-    /// <param name="clock"></param>
+    /// <param name="timeProvider"></param>
     /// <param name="newKeyLock"></param>
     /// <param name="logger"></param>
     /// <param name="issuerNameService"></param>
@@ -42,7 +42,7 @@ public class KeyManager : IKeyManager
         ISigningKeyStore store,
         ISigningKeyStoreCache cache,
         ISigningKeyProtector protector,
-        IClock clock,
+        TimeProvider timeProvider,
         IConcurrencyLock<KeyManager> newKeyLock,
         ILogger<KeyManager> logger,
         IIssuerNameService issuerNameService)
@@ -53,26 +53,26 @@ public class KeyManager : IKeyManager
         _store = store;
         _cache = cache;
         _protector = protector;
-        _clock = clock;
+        _timeProvider = timeProvider;
         _newKeyLock = newKeyLock;
         _logger = logger;
         _issuerNameService = issuerNameService;
     }
 
     /// <inheritdoc />
-    public async Task<IEnumerable<KeyContainer>> GetCurrentKeysAsync()
+    public async Task<IReadOnlyCollection<KeyContainer>> GetCurrentKeysAsync(Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("KeyManager.GetCurrentKeys");
 
         _logger.LogTrace("Getting the current key.");
 
-        var (_, currentKeys) = await GetAllKeysInternalAsync();
+        var (_, currentKeys) = await GetAllKeysInternalAsync(ct);
 
         if (_logger.IsEnabled(LogLevel.Debug))
         {
             foreach (var key in currentKeys)
             {
-                var age = _clock.GetAge(key.Created);
+                var age = _timeProvider.GetAge(key.Created);
                 var expiresIn = _options.KeyManagement.RotationInterval.Subtract(age);
                 var retiresIn = _options.KeyManagement.KeyRetirementAge.Subtract(age);
                 _logger.LogInformation("Active signing key found with kid {kid} for alg {alg}. Expires in {KeyExpiration}. Retires in {KeyRetirement}", key.Id, key.Algorithm, expiresIn, retiresIn);
@@ -83,30 +83,30 @@ public class KeyManager : IKeyManager
     }
 
     /// <inheritdoc />
-    public async Task<IEnumerable<KeyContainer>> GetAllKeysAsync()
+    public async Task<IReadOnlyCollection<KeyContainer>> GetAllKeysAsync(Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("KeyManager.GetAllKeys");
 
         _logger.LogTrace("Getting all the keys.");
 
-        var (keys, _) = await GetAllKeysInternalAsync();
+        var (keys, _) = await GetAllKeysInternalAsync(ct);
         return keys;
     }
 
 
 
-    internal async Task<(IEnumerable<KeyContainer> allKeys, IEnumerable<KeyContainer> signingKeys)> GetAllKeysInternalAsync()
+    internal async Task<(IReadOnlyCollection<KeyContainer> allKeys, IReadOnlyCollection<KeyContainer> signingKeys)> GetAllKeysInternalAsync(Ct ct)
     {
         var cached = true;
-        var keys = await GetAllKeysFromCacheAsync();
-        if (!keys.Any())
+        var keys = await GetAllKeysFromCacheAsync(ct);
+        if (keys.Count == 0)
         {
             cached = false;
-            keys = await GetAllKeysFromStoreAsync();
+            keys = await GetAllKeysFromStoreAsync(ct);
         }
 
         // ensure we have all of our active signing keys
-        IEnumerable<KeyContainer> signingKeys;
+        IReadOnlyCollection<KeyContainer> signingKeys;
         var signingKeysSuccess = TryGetAllCurrentSigningKeys(keys, out signingKeys);
 
         // if we loaded from cache, see if DB has updated key
@@ -132,7 +132,9 @@ public class KeyManager : IKeyManager
             _logger.LogTrace("Entering new key lock.");
 
             // need to create new key, but another thread might have already so acquiring lock.
+#pragma warning disable CS0618 // CacheLockTimeout is obsolete but still used by KeyManager for IConcurrencyLock
             if (false == await _newKeyLock.LockAsync((int)_options.Caching.CacheLockTimeout.TotalMilliseconds))
+#pragma warning restore CS0618
             {
                 throw new Exception($"Failed to obtain new key lock for: '{GetType()}'");
             }
@@ -140,7 +142,7 @@ public class KeyManager : IKeyManager
             try
             {
                 // check if another thread did the work already
-                keys = await GetAllKeysFromCacheAsync();
+                keys = await GetAllKeysFromCacheAsync(ct);
 
                 if (!signingKeysSuccess)
                 {
@@ -154,7 +156,7 @@ public class KeyManager : IKeyManager
                 if (!signingKeysSuccess || rotationRequired)
                 {
                     // still need to do the work, but check if another server did the work already
-                    keys = await GetAllKeysFromStoreAsync();
+                    keys = await GetAllKeysFromStoreAsync(ct);
 
                     if (!signingKeysSuccess)
                     {
@@ -177,7 +179,7 @@ public class KeyManager : IKeyManager
                         }
 
                         // now we know we need to create new keys
-                        (keys, signingKeys) = await CreateNewKeysAndAddToCacheAsync();
+                        (keys, signingKeys) = await CreateNewKeysAndAddToCacheAsync(ct);
                     }
                     else
                     {
@@ -196,7 +198,7 @@ public class KeyManager : IKeyManager
             }
         }
 
-        if (!signingKeys.Any())
+        if (signingKeys.Count == 0)
         {
             _logger.LogError("Failed to create and then load new keys.");
             throw new Exception("Failed to create and then load new keys.");
@@ -205,9 +207,9 @@ public class KeyManager : IKeyManager
         return (keys, signingKeys);
     }
 
-    internal bool IsKeyRotationRequired(IEnumerable<KeyContainer> allKeys)
+    internal bool IsKeyRotationRequired(IReadOnlyCollection<KeyContainer> allKeys)
     {
-        if (allKeys == null || !allKeys.Any())
+        if (allKeys == null || allKeys.Count == 0)
         {
             return true;
         }
@@ -247,7 +249,7 @@ public class KeyManager : IKeyManager
 
             // if no younger keys, then check if we're nearing the expiration of active key
             // and see if that's within the window of activation delay.
-            var age = _clock.GetAge(activeKey.Created);
+            var age = _timeProvider.GetAge(activeKey.Created);
             var diff = _options.KeyManagement.RotationInterval.Subtract(age);
             var needed = (diff <= _options.KeyManagement.PropagationTime);
 
@@ -265,11 +267,11 @@ public class KeyManager : IKeyManager
         return false;
     }
 
-    internal async Task<KeyContainer> CreateAndStoreNewKeyAsync(SigningAlgorithmOptions alg)
+    internal async Task<KeyContainer> CreateAndStoreNewKeyAsync(SigningAlgorithmOptions alg, Ct ct)
     {
         _logger.LogTrace("Creating new key.");
 
-        var now = _clock.UtcNow.UtcDateTime;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
 
         KeyContainer container;
 
@@ -279,7 +281,7 @@ public class KeyManager : IKeyManager
 
             if (alg.UseX509Certificate)
             {
-                var iss = await _issuerNameService.GetCurrentAsync();
+                var iss = await _issuerNameService.GetCurrentAsync(ct);
                 container = new X509KeyContainer(rsa, alg.Name, now, _options.KeyManagement.KeyRetirementAge, iss);
             }
             else
@@ -300,16 +302,16 @@ public class KeyManager : IKeyManager
         }
 
         var key = _protector.Protect(container);
-        await _store.StoreKeyAsync(key);
+        await _store.StoreKeyAsync(key, ct);
 
         _logger.LogDebug("Created and stored new key with kid {kid}.", container.Id);
 
         return container;
     }
 
-    internal async Task<IEnumerable<KeyContainer>> GetAllKeysFromCacheAsync()
+    internal async Task<IReadOnlyCollection<KeyContainer>> GetAllKeysFromCacheAsync(Ct ct)
     {
-        var cachedKeys = await _cache.GetKeysAsync();
+        var cachedKeys = await _cache.GetKeysAsync(ct);
         if (cachedKeys != null)
         {
             _logger.LogTrace("Cache hit when loading all keys.");
@@ -317,10 +319,10 @@ public class KeyManager : IKeyManager
         }
 
         _logger.LogTrace("Cache miss when loading all keys.");
-        return Enumerable.Empty<KeyContainer>();
+        return Array.Empty<KeyContainer>();
     }
 
-    internal bool AreAllKeysWithinInitializationDuration(IEnumerable<KeyContainer> keys)
+    internal bool AreAllKeysWithinInitializationDuration(IReadOnlyCollection<KeyContainer> keys)
     {
         if (_options.KeyManagement.InitializationDuration == TimeSpan.Zero)
         {
@@ -332,7 +334,7 @@ public class KeyManager : IKeyManager
 
         var result = keys.All(x =>
         {
-            var age = _clock.GetAge(x.Created);
+            var age = _timeProvider.GetAge(x.Created);
             var isNew = _options.KeyManagement.IsWithinInitializationDuration(age);
             return isNew;
         });
@@ -340,13 +342,13 @@ public class KeyManager : IKeyManager
         return result;
     }
 
-    internal async Task<IEnumerable<SerializedKey>> FilterAndDeleteRetiredKeysAsync(IEnumerable<SerializedKey> keys)
+    internal async Task<IReadOnlyCollection<SerializedKey>> FilterAndDeleteRetiredKeysAsync(IReadOnlyCollection<SerializedKey> keys, Ct ct)
     {
         var retired = keys
             .Where(x =>
             {
                 return (x != null) &&
-                    _options.KeyManagement.IsRetired(_clock.GetAge(x.Created));
+                    _options.KeyManagement.IsRetired(_timeProvider.GetAge(x.Created));
             })
             .ToArray();
 
@@ -365,7 +367,7 @@ public class KeyManager : IKeyManager
                 {
                     _logger.LogDebug("Deleting retired keys from store: {kids}", ids.Aggregate((x, y) => $"{x},{y}"));
                 }
-                await DeleteKeysAsync(ids);
+                await DeleteKeysAsync(ids, ct);
             }
         }
 
@@ -373,35 +375,36 @@ public class KeyManager : IKeyManager
         return result;
     }
 
-    internal async Task DeleteKeysAsync(IEnumerable<string> keys)
+    internal async Task DeleteKeysAsync(IReadOnlyCollection<string> keys, Ct ct)
     {
-        if (keys == null || !keys.Any())
+        if (keys == null || keys.Count == 0)
         {
             return;
         }
 
         foreach (var key in keys)
         {
-            await _store.DeleteKeyAsync(key);
+            await _store.DeleteKeyAsync(key, ct);
         }
     }
 
-    internal IEnumerable<KeyContainer> FilterExpiredKeys(IEnumerable<KeyContainer> keys)
+    internal IReadOnlyCollection<KeyContainer> FilterExpiredKeys(IReadOnlyCollection<KeyContainer> keys)
     {
         var result = keys
             .Where(x =>
             {
-                var age = _clock.GetAge(x.Created);
+                var age = _timeProvider.GetAge(x.Created);
                 var isExpired = _options.KeyManagement.IsExpired(age);
                 return !isExpired;
-            });
+            })
+            .ToArray();
 
         return result;
     }
 
-    internal async Task CacheKeysAsync(IEnumerable<KeyContainer> keys)
+    internal async Task CacheKeysAsync(IReadOnlyCollection<KeyContainer> keys, Ct ct)
     {
-        if (keys?.Any() == true)
+        if (keys?.Count > 0)
         {
             var duration = _options.KeyManagement.KeyCacheDuration;
 
@@ -423,22 +426,22 @@ public class KeyManager : IKeyManager
 
             if (duration > TimeSpan.Zero)
             {
-                await _cache.StoreKeysAsync(keys, duration);
+                await _cache.StoreKeysAsync(keys, duration, ct);
             }
         }
     }
 
-    internal async Task<IEnumerable<KeyContainer>> GetAllKeysFromStoreAsync(bool cache = true)
+    internal async Task<IReadOnlyCollection<KeyContainer>> GetAllKeysFromStoreAsync(Ct ct, bool cache = true)
     {
         _logger.LogTrace("Loading keys from store.");
 
-        var protectedKeys = await _store.LoadKeysAsync();
-        if (protectedKeys != null && protectedKeys.Any())
+        var protectedKeys = await _store.LoadKeysAsync(ct);
+        if (protectedKeys != null && protectedKeys.Count > 0)
         {
             // retired keys are those that are beyond inclusion, thus we act as if they don't exist.
-            protectedKeys = await FilterAndDeleteRetiredKeysAsync(protectedKeys);
+            var filteredKeys = await FilterAndDeleteRetiredKeysAsync(protectedKeys, ct);
 
-            var keys = protectedKeys.Select(x =>
+            var keys = filteredKeys.Select(x =>
                 {
                     try
                     {
@@ -460,59 +463,58 @@ public class KeyManager : IKeyManager
                     return null;
                 })
                 .Where(x => x != null)
-                .ToArray()
-                .AsEnumerable();
+                .ToArray();
 
-            if (_logger.IsEnabled(LogLevel.Trace) && keys.Any())
+            if (_logger.IsEnabled(LogLevel.Trace) && keys.Length > 0)
             {
                 var ids = keys.Select(x => x.Id).ToArray();
                 _logger.LogTrace("Loaded keys from store: {kids}", ids.Aggregate((x, y) => $"{x},{y}"));
             }
 
 
-            if (_logger.IsEnabled(LogLevel.Trace) && keys.Any())
+            if (_logger.IsEnabled(LogLevel.Trace) && keys.Length > 0)
             {
                 var ids = keys.Select(x => x.Id).ToArray();
                 _logger.LogTrace("Remaining keys after filter: {kids}", ids.Aggregate((x, y) => $"{x},{y}"));
             }
 
             // only use keys that are allowed
-            keys = keys.Where(x => _options.KeyManagement.AllowedSigningAlgorithmNames.Contains(x.Algorithm)).ToArray();
-            if (_logger.IsEnabled(LogLevel.Trace) && keys.Any())
+            var allowedKeys = keys.Where(x => _options.KeyManagement.AllowedSigningAlgorithmNames.Contains(x.Algorithm)).ToArray();
+            if (_logger.IsEnabled(LogLevel.Trace) && allowedKeys.Length > 0)
             {
-                var ids = keys.Select(x => x.Id).ToArray();
+                var ids = allowedKeys.Select(x => x.Id).ToArray();
                 _logger.LogTrace("Keys with allowed alg from store: {kids}", ids.Aggregate((x, y) => $"{x},{y}"));
             }
 
-            if (keys.Any())
+            if (allowedKeys.Length > 0)
             {
                 _logger.LogTrace("Keys successfully returned from store.");
 
                 if (cache)
                 {
-                    await CacheKeysAsync(keys);
+                    await CacheKeysAsync(allowedKeys, ct);
                 }
 
-                return keys;
+                return allowedKeys;
             }
         }
 
         _logger.LogTrace("No keys returned from store.");
 
-        return Enumerable.Empty<KeyContainer>();
+        return Array.Empty<KeyContainer>();
     }
 
 
 
 
-    internal async Task<(IEnumerable<KeyContainer> allKeys, IEnumerable<KeyContainer> activeKeys)> CreateNewKeysAndAddToCacheAsync()
+    internal async Task<(IReadOnlyCollection<KeyContainer> allKeys, IReadOnlyCollection<KeyContainer> activeKeys)> CreateNewKeysAndAddToCacheAsync(Ct ct)
     {
         var keys = new List<KeyContainer>();
-        keys.AddRange(await _cache.GetKeysAsync() ?? Enumerable.Empty<KeyContainer>());
+        keys.AddRange(await _cache.GetKeysAsync(ct) ?? Array.Empty<KeyContainer>());
 
         foreach (var alg in _options.KeyManagement.SigningAlgorithms)
         {
-            var newKey = await CreateAndStoreNewKeyAsync(alg);
+            var newKey = await CreateAndStoreNewKeyAsync(alg, ct);
             keys.Add(newKey);
         }
 
@@ -527,7 +529,7 @@ public class KeyManager : IKeyManager
             if (_options.KeyManagement.InitializationSynchronizationDelay > TimeSpan.Zero)
             {
                 _logger.LogTrace("All keys are new; delaying before reloading keys from store by InitializationSynchronizationDelay for {InitializationSynchronizationDelay}.", _options.KeyManagement.InitializationSynchronizationDelay);
-                await Task.Delay(_options.KeyManagement.InitializationSynchronizationDelay);
+                await Task.Delay(_options.KeyManagement.InitializationSynchronizationDelay, ct);
             }
             else
             {
@@ -535,32 +537,32 @@ public class KeyManager : IKeyManager
             }
 
             // reload in case other new keys were recently created
-            keys = new List<KeyContainer>(await GetAllKeysFromStoreAsync(false));
+            keys = new List<KeyContainer>(await GetAllKeysFromStoreAsync(ct, false));
         }
 
         // explicitly cache here since we didn't when we loaded above
-        await CacheKeysAsync(keys);
+        await CacheKeysAsync(keys, ct);
 
         var activeKeys = GetAllCurrentSigningKeys(keys);
 
         return (keys, activeKeys);
     }
 
-    internal bool TryGetAllCurrentSigningKeys(IEnumerable<KeyContainer> keys, out IEnumerable<KeyContainer> signingKeys)
+    internal bool TryGetAllCurrentSigningKeys(IReadOnlyCollection<KeyContainer> keys, out IReadOnlyCollection<KeyContainer> signingKeys)
     {
         signingKeys = GetAllCurrentSigningKeys(keys);
 
-        var success = signingKeys.Count() == _options.KeyManagement.AllowedSigningAlgorithmNames.Count() &&
+        var success = signingKeys.Count == _options.KeyManagement.AllowedSigningAlgorithmNames.Count() &&
                       signingKeys.All(x => _options.KeyManagement.AllowedSigningAlgorithmNames.Contains(x.Algorithm));
 
         return success;
     }
 
-    internal IEnumerable<KeyContainer> GetAllCurrentSigningKeys(IEnumerable<KeyContainer> allKeys)
+    internal IReadOnlyCollection<KeyContainer> GetAllCurrentSigningKeys(IReadOnlyCollection<KeyContainer> allKeys)
     {
-        if (allKeys == null || !allKeys.Any())
+        if (allKeys == null || allKeys.Count == 0)
         {
-            return Enumerable.Empty<KeyContainer>();
+            return Array.Empty<KeyContainer>();
         }
 
         _logger.LogTrace("Looking for active signing keys.");
@@ -662,7 +664,7 @@ public class KeyManager : IKeyManager
             return false;
         }
 
-        var now = _clock.UtcNow.UtcDateTime;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
 
         // newly created key check
         var start = key.Created;

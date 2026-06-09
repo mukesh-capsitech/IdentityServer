@@ -22,9 +22,9 @@ public class DefaultConsentService : IConsentService
     protected readonly IUserConsentStore UserConsentStore;
 
     /// <summary>
-    ///  The clock
+    ///  The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// The logger
@@ -34,13 +34,13 @@ public class DefaultConsentService : IConsentService
     /// <summary>
     /// Initializes a new instance of the <see cref="DefaultConsentService" /> class.
     /// </summary>
-    /// <param name="clock">The clock.</param>
+    /// <param name="timeProvider">The time provider.</param>
     /// <param name="userConsentStore">The user consent store.</param>
     /// <param name="logger">The logger.</param>
     /// <exception cref="System.ArgumentNullException">store</exception>
-    public DefaultConsentService(IClock clock, IUserConsentStore userConsentStore, ILogger<DefaultConsentService> logger)
+    public DefaultConsentService(TimeProvider timeProvider, IUserConsentStore userConsentStore, ILogger<DefaultConsentService> logger)
     {
-        Clock = clock;
+        TimeProvider = timeProvider;
         UserConsentStore = userConsentStore;
         Logger = logger;
     }
@@ -51,6 +51,7 @@ public class DefaultConsentService : IConsentService
     /// <param name="subject">The user.</param>
     /// <param name="client">The client.</param>
     /// <param name="parsedScopes">The parsed scopes.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns>
     /// Boolean if consent is required.
     /// </returns>
@@ -59,7 +60,7 @@ public class DefaultConsentService : IConsentService
     /// or
     /// subject
     /// </exception>
-    public virtual async Task<bool> RequiresConsentAsync(ClaimsPrincipal subject, Client client, IEnumerable<ParsedScopeValue> parsedScopes)
+    public virtual async Task<bool> RequiresConsentAsync(ClaimsPrincipal subject, Client client, IEnumerable<ParsedScopeValue> parsedScopes, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultConsentService.RequiresConsent");
 
@@ -100,7 +101,7 @@ public class DefaultConsentService : IConsentService
             return true;
         }
 
-        var consent = await UserConsentStore.GetUserConsentAsync(subject.GetSubjectId(), client.ClientId);
+        var consent = await UserConsentStore.GetUserConsentAsync(subject.GetSubjectId(), client.ClientId, ct);
 
         if (consent == null)
         {
@@ -108,10 +109,10 @@ public class DefaultConsentService : IConsentService
             return true;
         }
 
-        if (consent.Expiration.HasExpired(Clock.UtcNow.UtcDateTime))
+        if (consent.Expiration.HasExpired(TimeProvider.GetUtcNow().UtcDateTime))
         {
             Logger.LogDebug("Consent found in consent store is expired, consent is required");
-            await UserConsentStore.RemoveUserConsentAsync(consent.SubjectId, consent.ClientId);
+            await UserConsentStore.RemoveUserConsentAsync(consent.SubjectId, consent.ClientId, ct);
             return true;
         }
 
@@ -143,13 +144,14 @@ public class DefaultConsentService : IConsentService
     /// <param name="client">The client.</param>
     /// <param name="subject">The subject.</param>
     /// <param name="parsedScopes">The parsed scopes.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
     /// <exception cref="System.ArgumentNullException">
     /// client
     /// or
     /// subject
     /// </exception>
-    public virtual async Task UpdateConsentAsync(ClaimsPrincipal subject, Client client, IEnumerable<ParsedScopeValue> parsedScopes)
+    public virtual async Task UpdateConsentAsync(ClaimsPrincipal subject, Client client, IEnumerable<ParsedScopeValue> parsedScopes, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultConsentService.UpdateConsent");
 
@@ -168,7 +170,7 @@ public class DefaultConsentService : IConsentService
 
                 var consent = new Consent
                 {
-                    CreationTime = Clock.UtcNow.UtcDateTime,
+                    CreationTime = TimeProvider.GetUtcNow().UtcDateTime,
                     SubjectId = subjectId,
                     ClientId = clientId,
                     Scopes = scopes
@@ -179,13 +181,13 @@ public class DefaultConsentService : IConsentService
                     consent.Expiration = consent.CreationTime.AddSeconds(client.ConsentLifetime.Value);
                 }
 
-                await UserConsentStore.StoreUserConsentAsync(consent);
+                await UserConsentStore.StoreUserConsentAsync(consent, ct);
             }
             else
             {
                 Logger.LogDebug("Client allows remembering consent, and no scopes provided. Removing consent from consent store for subject: {subject}", subject.GetSubjectId());
 
-                await UserConsentStore.RemoveUserConsentAsync(subjectId, clientId);
+                await UserConsentStore.RemoveUserConsentAsync(subjectId, clientId, ct);
             }
         }
     }

@@ -14,11 +14,22 @@ namespace Duende.IdentityServer.Stores;
 public class InMemoryServerSideSessionStore : IServerSideSessionStore
 {
     private readonly ConcurrentDictionary<string, ServerSideSession> _store = new();
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="InMemoryServerSideSessionStore"/> class.
+    /// </summary>
+    /// <param name="timeProvider">The time provider.</param>
+    public InMemoryServerSideSessionStore(TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        _timeProvider = timeProvider;
+    }
 
 
 
     /// <inheritdoc />
-    public Task CreateSessionAsync(ServerSideSession session, CancellationToken cancellationToken = default)
+    public Task CreateSessionAsync(ServerSideSession session, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.CreateSession");
 
@@ -30,7 +41,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
     }
 
     /// <inheritdoc />
-    public Task<ServerSideSession> GetSessionAsync(string key, CancellationToken cancellationToken = default)
+    public Task<ServerSideSession> GetSessionAsync(string key, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.GetSession");
 
@@ -39,7 +50,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
     }
 
     /// <inheritdoc />
-    public Task UpdateSessionAsync(ServerSideSession session, CancellationToken cancellationToken = default)
+    public Task UpdateSessionAsync(ServerSideSession session, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.UpdateSession");
 
@@ -48,7 +59,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
     }
 
     /// <inheritdoc />
-    public Task DeleteSessionAsync(string key, CancellationToken cancellationToken = default)
+    public Task DeleteSessionAsync(string key, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.DeleteSession");
 
@@ -59,7 +70,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
 
 
     /// <inheritdoc />
-    public Task<IReadOnlyCollection<ServerSideSession>> GetSessionsAsync(SessionFilter filter, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyCollection<ServerSideSession>> GetSessionsAsync(SessionFilter filter, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.GetSessions");
 
@@ -80,7 +91,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
     }
 
     /// <inheritdoc />
-    public Task DeleteSessionsAsync(SessionFilter filter, CancellationToken cancellationToken = default)
+    public Task DeleteSessionsAsync(SessionFilter filter, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.DeleteSessions");
 
@@ -108,12 +119,12 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
 
 
     /// <inheritdoc/>
-    public Task<IReadOnlyCollection<ServerSideSession>> GetAndRemoveExpiredSessionsAsync(int count, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyCollection<ServerSideSession>> GetAndRemoveExpiredSessionsAsync(int count, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.GetAndRemoveExpiredSession");
 
         var results = _store.Values
-            .Where(x => x.Expires < DateTime.UtcNow)
+            .Where(x => x.Expires < _timeProvider.GetUtcNow().UtcDateTime)
             .OrderBy(x => x.Key)
             .Take(count)
             .ToArray();
@@ -129,7 +140,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
 
 
     /// <inheritdoc/>
-    public Task<QueryResult<ServerSideSession>> QuerySessionsAsync(SessionQuery filter = null, CancellationToken cancellationToken = default)
+    public Task<QueryResult<ServerSideSession>> QuerySessionsAsync(Ct ct, SessionQuery filter = null)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("InMemoryServerSideSessionStore.QuerySessions");
 
@@ -219,7 +230,7 @@ public class InMemoryServerSideSessionStore : IServerSideSessionStore
                 // we need to start over and re-query from the beginning.
                 filter.ResultsToken = null;
                 filter.RequestPriorResults = false;
-                return QuerySessionsAsync(filter, cancellationToken);
+                return QuerySessionsAsync(ct, filter);
             }
         }
         else

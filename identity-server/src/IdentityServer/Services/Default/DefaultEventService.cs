@@ -31,9 +31,9 @@ public class DefaultEventService : IEventService
     protected readonly IEventSink Sink;
 
     /// <summary>
-    /// The clock
+    /// The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DefaultEventService"/> class.
@@ -41,29 +41,24 @@ public class DefaultEventService : IEventService
     /// <param name="options">The options.</param>
     /// <param name="context">The context.</param>
     /// <param name="sink">The sink.</param>
-    /// <param name="clock">The clock.</param>
-    public DefaultEventService(IdentityServerOptions options, IHttpContextAccessor context, IEventSink sink, IClock clock)
+    /// <param name="timeProvider">The time provider.</param>
+    public DefaultEventService(IdentityServerOptions options, IHttpContextAccessor context, IEventSink sink, TimeProvider timeProvider)
     {
         Options = options;
         Context = context;
         Sink = sink;
-        Clock = clock;
+        TimeProvider = timeProvider;
     }
 
-    /// <summary>
-    /// Raises the specified event.
-    /// </summary>
-    /// <param name="evt">The event.</param>
-    /// <returns></returns>
-    /// <exception cref="System.ArgumentNullException">evt</exception>
-    public async Task RaiseAsync(Event evt)
+    /// <inheritdoc/>
+    public async Task RaiseAsync(Event evt, Ct ct)
     {
         ArgumentNullException.ThrowIfNull(evt);
 
         if (CanRaiseEvent(evt))
         {
-            await PrepareEventAsync(evt);
-            await Sink.PersistAsync(evt);
+            await PrepareEventAsync(evt, ct);
+            await Sink.PersistAsync(evt, ct);
         }
     }
 
@@ -96,10 +91,11 @@ public class DefaultEventService : IEventService
     /// Prepares the event.
     /// </summary>
     /// <param name="evt">The evt.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    protected virtual async Task PrepareEventAsync(Event evt)
+    protected virtual async Task PrepareEventAsync(Event evt, Ct ct)
     {
-        evt.TimeStamp = Clock.UtcNow.DateTime;
+        evt.TimeStamp = TimeProvider.GetUtcNow().DateTime;
         using var process = Process.GetCurrentProcess();
         evt.ProcessId = process.Id;
 

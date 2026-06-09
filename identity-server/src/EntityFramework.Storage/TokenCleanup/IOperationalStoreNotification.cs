@@ -17,15 +17,31 @@ public interface IOperationalStoreNotification
     /// Notification for persisted grants being removed.
     /// </summary>
     /// <param name="persistedGrants"></param>
-    /// <param name="cancellationToken"></param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    Task PersistedGrantsRemovedAsync(IEnumerable<PersistedGrant> persistedGrants, CancellationToken cancellationToken = default);
+    Task PersistedGrantsRemovedAsync(IEnumerable<PersistedGrant> persistedGrants, Ct ct);
 
     /// <summary>
     /// Notification for device codes being removed.
     /// </summary>
-    /// <param name="deviceCodes"></param>
-    /// <param name="cancellationToken"></param>
+    /// <param name="deviceCodes">The device codes being removed.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    Task DeviceCodesRemovedAsync(IEnumerable<DeviceFlowCodes> deviceCodes, CancellationToken cancellationToken = default);
+    Task DeviceCodesRemovedAsync(IEnumerable<DeviceFlowCodes> deviceCodes, Ct ct);
+
+    /// <summary>
+    /// Notification for SAML signin states being removed.
+    /// </summary>
+    /// <param name="samlSigninStates">The SAML signin states being removed.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns></returns>
+    Task SamlSigninStatesRemovedAsync(IEnumerable<SamlSigninState> samlSigninStates, Ct ct) => Task.CompletedTask;
+
+    /// <summary>
+    /// Notification for SAML logout sessions being removed.
+    /// </summary>
+    /// <param name="samlLogoutSessions">The SAML logout sessions being removed.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns></returns>
+    Task SamlLogoutSessionsRemovedAsync(IEnumerable<SamlLogoutSession> samlLogoutSessions, Ct ct) => Task.CompletedTask;
 }

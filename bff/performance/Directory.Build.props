@@ -1,11 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
 
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)..\'))" />
   <Import Project="../../src.props" />
 
   <PropertyGroup>
+    <AnalysisMode>None</AnalysisMode>
     <IsPackable>false</IsPackable>
-    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <!-- RS0026: Do not add multiple overloads with optional parameters -->
+    <NoWarn>$(NoWarn);RS0026</NoWarn>
 
+    <!-- RS0027: API with optional parameter(s) should have the most parameters amongst its public overloads -->
+    <NoWarn>$(NoWarn);RS0027</NoWarn>
+
+    <!-- IDE1006: Naming rule violation (async suffix) - benchmark methods -->
+    <NoWarn>$(NoWarn);IDE1006</NoWarn>
+
+    <!-- CS1591: Missing XML comment - not required in performance/benchmark projects -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
+  
 </Project>

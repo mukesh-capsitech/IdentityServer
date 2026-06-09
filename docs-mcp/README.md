@@ -27,14 +27,23 @@ Alternatively, you can add a `.vscode/mcp.json` file to your workspace:
     "duende-mcp": {
       "type": "stdio",
       "command": "dnx",
-      "args": ["Duende.Documentation.Mcp.Server", "--yes"],
+      "args": ["Duende.Documentation.Mcp", "--yes", "--", "--database", "/path/to/database.db"],
       "env": {}
     }
   }
 }
 ```
 
-Open GitHub Copilot and select Agent Mode to work with the MCP server.
+The Duende Documentation MCP Server will create its database index at the path defined in the `--database` parameter.
+
+### Command-line Options
+
+| Flag                 | Description                                                   | Default                                  |
+|----------------------|---------------------------------------------------------------|------------------------------------------|
+| `--database <path>`  | Fully qualified path to the SQLite database file              | `mcp.db` (relative to working directory) |
+| `--with-http [port]` | Enable the HTTP transport (Streamable HTTP) on the given port | Disabled; port defaults to `5800`        |
+
+Next, open GitHub Copilot and select Agent Mode to work with the MCP server.
 
 ### JetBrains Rider
 
@@ -46,15 +55,23 @@ Next, add a new MCP server. In the dialog that opens, select **As JSON** and ent
   "mcpServers": {
     "duende-mcp": {
       "command": "dnx",
-      "args": ["Duende.Documentation.Mcp.Server", "--yes"]
+      "args": ["Duende.Documentation.Mcp", "--yes", "--", "--database", "/path/to/database.db"]
     }
   }
 }
 ```
 
-Set the working directory to a path on your machine where the Duende Documentation MCP Server can store its database
-index. Not setting the working directory will result in the MCP server failing to start because it cannot create the
-database file.
+The Duende Documentation MCP Server will create its database index at the path defined in the `--database` parameter.
+
+### Claude Code
+
+Execute the following command:
+
+```shell
+claude mcp add --transport stdio duende-mcp -- dnx Duende.Documentation.Mcp --yes -- --database /path/to/database.db
+```
+
+The Duende Documentation MCP Server will create its database index at the path defined in the `--database` parameter.
 
 ## Tools and Example Prompts
 
@@ -65,7 +82,7 @@ The Duende Documentation MCP Server has several tools available:
 * Get all content for a sample
 * Get a specific file from a sample
 
-The Duende Documentation MCP Server has [instructions](src/Duende.Documentation.Mcp.Server/Program.cs) to announce the
+The Duende Documentation MCP Server has [instructions](src/Documentation.Mcp/Program.cs) to announce the
 tools it provides, and instructs the LLM to use them. While this MCP prompt is elaborate, you may need to be explicit
 in prompts and for example, add "Use Duende samples" when you expect to update code with your LLM.
 
@@ -88,11 +105,27 @@ MCP Server:
 If you experience an issue with the Duende Documentation MCP or have any other feedback, please open an issue in our
 [Duende community](https://duende.link/community).
 
+## Disclaimer
+
+Duende's AI developer tools (including the Duende Documentation MCP Server and Duende Agent Skills) are designed
+to provide Large Language Models (LLMs) with verified, structured context from Duende's documentation and product knowledge.
+These tools improve the quality and relevance of AI-assisted development with Duende products, including IdentityServer,
+BFF and our Open Source offerings, but they do not guarantee the correctness, security, or completeness
+of AI-generated output. All code, configuration, and architectural decisions produced with the assistance of these tools
+must be reviewed and validated by qualified developers before deployment to any environment.
+Duende Software is not responsible for AI-generated output that results from the use of these tools.
+
+The Duende Documentation MCP Server provides LLM agents with access to Duende's official product documentation, website,
+and sample code. While this improves the accuracy of AI-assisted responses about Duende products, the LLM may still
+produce responses that are incomplete, outdated, or incorrect. The MCP Server serves context; it does not validate,
+execute, or enforce the correctness of the LLM's output. Always verify AI-generated guidance against the official
+documentation and samples at [docs.duendesoftware.com](https://docs.duendesoftware.com/).
+
 ## Technical details
 
 ### Development
 
-* Run the project. This will host a server on port 3000 (http), and with stdio bindings.
+* Run the project with `--with-http 3000` to enable the HTTP transport (e.g., on port 3000).
 * In VS Code, add a `.vscode/mcp.json` to your workspace:
   ```json
   {

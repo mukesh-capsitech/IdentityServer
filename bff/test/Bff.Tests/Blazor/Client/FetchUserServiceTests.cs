@@ -29,7 +29,7 @@ public class FetchUserServiceTests
 
         result.IsInRole("admin").ShouldBeTrue();
         result.IsInRole("garbage").ShouldBeFalse();
-        result.Identity.ShouldNotBeNull();
+        _ = result.Identity.ShouldNotBeNull();
         result.Identity.Name.ShouldBe("example-user");
         result.FindFirst("foo").ShouldNotBeNull()
             .Value.ShouldBe("bar");
@@ -60,7 +60,7 @@ public class MockHttpMessageHandler : HttpMessageHandler
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-        CT ct)
+        Ct ct)
     {
         if (request.Content != null) // Could be a GET-request without a body
         {

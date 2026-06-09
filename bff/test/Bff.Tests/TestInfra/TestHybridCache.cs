@@ -10,22 +10,22 @@ internal class TestHybridCache : HybridCache
 {
     private ConcurrentDictionary<string, ValueTask<object>> _cache = new();
     public override async ValueTask<T> GetOrCreateAsync<TState, T>(string key, TState state,
-        Func<TState, CancellationToken, ValueTask<T>> factory, HybridCacheEntryOptions? options = null,
-        IEnumerable<string>? tags = null, CancellationToken cancellationToken = new CancellationToken()) => (T)await _cache.GetOrAdd(key, async _ => (await factory(state, cancellationToken))!);
+        Func<TState, Ct, ValueTask<T>> factory, HybridCacheEntryOptions? options = null,
+        IEnumerable<string>? tags = null, Ct ct = new Ct()) => (T)await _cache.GetOrAdd(key, async _ => (await factory(state, ct))!);
 
     public override ValueTask SetAsync<T>(string key, T value, HybridCacheEntryOptions? options = null,
         IEnumerable<string>? tags = null,
-        CancellationToken cancellationToken = new CancellationToken())
+        Ct ct = new Ct())
     {
         _cache[key] = new ValueTask<object>(value!);
         return ValueTask.CompletedTask;
     }
 
     public override ValueTask
-        RemoveAsync(string key, CancellationToken cancellationToken = new CancellationToken())
+        RemoveAsync(string key, Ct ct = new Ct())
     {
         _waitUntilRemoveAsyncCalled.Set();
-        _cache.TryRemove(key, out _);
+        _ = _cache.TryRemove(key, out _);
         return ValueTask.CompletedTask;
     }
 
@@ -33,7 +33,7 @@ internal class TestHybridCache : HybridCache
     ManualResetEventSlim _waitUntilRemoveAsyncCalled = new ManualResetEventSlim();
 
     public override ValueTask RemoveByTagAsync(string tag,
-        CancellationToken cancellationToken = new CancellationToken())
+        Ct ct = new Ct())
     {
         _waitUntilRemoveByTagAsyncCalled.Set();
         _cache.Clear();
@@ -42,7 +42,7 @@ internal class TestHybridCache : HybridCache
 
     public void WaitUntilRemoveByTagAsyncCalled(TimeSpan until)
     {
-        _waitUntilRemoveByTagAsyncCalled.Wait(until);
+        _ = _waitUntilRemoveByTagAsyncCalled.Wait(until);
         if (!_waitUntilRemoveByTagAsyncCalled.IsSet)
         {
             throw new TimeoutException();
@@ -51,7 +51,7 @@ internal class TestHybridCache : HybridCache
 
     public void WaitUntilRemoveAsyncCalled(TimeSpan until)
     {
-        _waitUntilRemoveAsyncCalled.Wait(until);
+        _ = _waitUntilRemoveAsyncCalled.Wait(until);
         if (!_waitUntilRemoveAsyncCalled.IsSet)
         {
             throw new TimeoutException();

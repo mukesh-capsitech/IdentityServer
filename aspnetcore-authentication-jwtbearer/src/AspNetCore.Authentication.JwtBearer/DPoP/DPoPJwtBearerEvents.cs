@@ -24,7 +24,7 @@ internal class DPoPJwtBearerEvents
     private readonly ILogger<DPoPJwtBearerEvents> _logger;
 
     /// <summary>
-    /// Constructs a new instance of <see cref="DPoPJwtBearerEvents"/>. 
+    /// Constructs a new instance of <see cref="DPoPJwtBearerEvents"/>.
     /// </summary>
     public DPoPJwtBearerEvents(IOptionsMonitor<DPoPOptions> optionsMonitor, IDPoPProofValidator validator, ILogger<DPoPJwtBearerEvents> logger)
     {
@@ -39,7 +39,7 @@ internal class DPoPJwtBearerEvents
     /// </summary>
     public Task MessageReceived(MessageReceivedContext context)
     {
-        _logger.LogDebug("MessageReceived invoked in a JWT bearer authentication scheme using DPoP");
+        using var activity = Tracing.ActivitySource.StartActivity("DPoPJwtBearerEvents.MessageReceived");
 
         var dpopOptions = _optionsMonitor.Get(context.Scheme.Name);
 
@@ -47,10 +47,10 @@ internal class DPoPJwtBearerEvents
         {
             context.Token = token;
         }
-        else if (dpopOptions.TokenMode == DPoPMode.DPoPOnly)
+        else if (!dpopOptions.AllowBearerTokens)
         {
-            // this rejects the attempt for this handler,
-            // since we don't want to attempt Bearer given the Mode
+            // this rejects the attempt for this handler.
+            // we don't want to attempt Bearer when it is disabled by configuration.
             context.NoResult();
         }
 
@@ -62,7 +62,7 @@ internal class DPoPJwtBearerEvents
     /// </summary>
     public async Task TokenValidated(TokenValidatedContext context)
     {
-        _logger.LogDebug("TokenValidated invoked in a JWT bearer authentication scheme using DPoP");
+        using var activity = Tracing.ActivitySource.StartActivity("DPoPJwtBearerEvents.TokenValidated");
 
         var dPoPOptions = _optionsMonitor.Get(context.Scheme.Name);
 
@@ -100,10 +100,13 @@ internal class DPoPJwtBearerEvents
 
             if (result.IsError)
             {
-                context.Fail(result.ErrorDescription ?? result.Error ?? throw new Exception("No ErrorDescription or Error set."));
+                context.Fail(result.ErrorDescription ?? result.Error ?? throw new InvalidOperationException("No ErrorDescription or Error set."));
 
-                // we need to stash these values away, so they are available later when the Challenge method is called later
-                context.HttpContext.Items["DPoP-Error"] = result.Error;
+                // we need to stash these values away, so they are available later when the Challenge method is called
+                if (!string.IsNullOrWhiteSpace(result.Error))
+                {
+                    context.HttpContext.Items["DPoP-Error"] = result.Error;
+                }
                 if (!string.IsNullOrWhiteSpace(result.ErrorDescription))
                 {
                     context.HttpContext.Items["DPoP-ErrorDescription"] = result.ErrorDescription;
@@ -114,10 +117,10 @@ internal class DPoPJwtBearerEvents
                 }
             }
         }
-        else if (dPoPOptions.TokenMode == DPoPMode.DPoPAndBearer)
+        else if (dPoPOptions.AllowBearerTokens)
         {
             // if the scheme used was not DPoP, then it was Bearer
-            // and if an access token was presented with a cnf, then the 
+            // and if an access token was presented with a cnf, then the
             // client should have sent it as DPoP, so we fail the request
             if (context.Principal?.HasClaim(x => x.Type == JwtClaimTypes.Confirmation) ?? false)
             {
@@ -132,7 +135,7 @@ internal class DPoPJwtBearerEvents
     /// <summary>
     /// Checks if the HTTP authorization header's 'scheme' is DPoP.
     /// </summary>
-    protected static bool IsDPoPAuthorizationScheme(HttpRequest request)
+    private static bool IsDPoPAuthorizationScheme(HttpRequest request)
     {
         var authz = request.Headers.Authorization.FirstOrDefault();
         return authz?.StartsWith(DPoPPrefix, StringComparison.OrdinalIgnoreCase) == true;
@@ -141,7 +144,7 @@ internal class DPoPJwtBearerEvents
     /// <summary>
     /// Attempts to retrieve a DPoP access token from an <see cref="HttpRequest"/>.
     /// </summary>
-    public bool TryGetDPoPAccessToken(HttpRequest request,
+    private bool TryGetDPoPAccessToken(HttpRequest request,
         int maxLength,
         [NotNullWhen(true)] out string? token)
     {
@@ -169,10 +172,11 @@ internal class DPoPJwtBearerEvents
     /// </summary>
     public Task Challenge(JwtBearerChallengeContext context)
     {
-        _logger.LogDebug("Challenge invoked in a JWT bearer authentication scheme using DPoP");
+        using var activity = Tracing.ActivitySource.StartActivity("DPoPJwtBearerEvents.Challenge");
+
         var dPoPOptions = _optionsMonitor.Get(context.Scheme.Name);
 
-        if (dPoPOptions.TokenMode == DPoPMode.DPoPOnly)
+        if (!dPoPOptions.AllowBearerTokens)
         {
             // if we are using DPoP only, then we don't need/want the default
             // JwtBearerHandler to add its WWW-Authenticate response header,
@@ -180,10 +184,12 @@ internal class DPoPJwtBearerEvents
             context.Response.StatusCode = 401;
             context.HandleResponse();
         }
-        else if (context.HttpContext.Items.ContainsKey("Bearer-ErrorDescription"))
+        else
         {
-            var description = context.HttpContext.Items["Bearer-ErrorDescription"] as string;
-            context.ErrorDescription = description;
+            if (context.HttpContext.Items.TryGetValue("Bearer-ErrorDescription", out var bearerErrorDesc) && bearerErrorDesc is string description)
+            {
+                context.ErrorDescription = description;
+            }
         }
 
         if (IsDPoPAuthorizationScheme(context.HttpContext.Request))
@@ -196,39 +202,27 @@ internal class DPoPJwtBearerEvents
         // For example:
         // WWW-Authenticate: DPoP error="invalid_dpop_proof", error_description="Invalid 'iat' value."
         var sb = new StringBuilder();
-        sb.Append(OidcConstants.AuthenticationSchemes.AuthorizationHeaderDPoP);
+        _ = sb.Append(OidcConstants.AuthenticationSchemes.AuthorizationHeaderDPoP);
 
-        if (context.HttpContext.Items.ContainsKey("DPoP-Error"))
+        if (context.HttpContext.Items.TryGetValue("DPoP-Error", out var dpopErrorObj) && dpopErrorObj is string error)
         {
-            var error = context.HttpContext.Items["DPoP-Error"] as string;
-            sb.Append(" error=\"");
-            sb.Append(error);
-            sb.Append('\"');
+            _ = sb.Append(" error=\"");
+            _ = sb.Append(error);
+            _ = sb.Append('\"');
 
-            if (context.HttpContext.Items.ContainsKey("DPoP-ErrorDescription"))
+            if (context.HttpContext.Items.TryGetValue("DPoP-ErrorDescription", out var dpopErrorDescObj) && dpopErrorDescObj is string description)
             {
-                var description = context.HttpContext.Items["DPoP-ErrorDescription"] as string;
-
-                sb.Append(", error_description=\"");
-                sb.Append(description);
-                sb.Append('\"');
+                _ = sb.Append(", error_description=\"");
+                _ = sb.Append(description);
+                _ = sb.Append('\"');
             }
         }
 
         context.Response.Headers.Append(HeaderNames.WWWAuthenticate, sb.ToString());
 
-        if (context.HttpContext.Items.ContainsKey("DPoP-Nonce"))
+        if (context.HttpContext.Items.TryGetValue("DPoP-Nonce", out var nonceObj) && nonceObj is string nonce)
         {
-            var nonce = context.HttpContext.Items["DPoP-Nonce"] as string;
             context.Response.Headers[HttpHeaders.DPoPNonce] = nonce;
-        }
-        else
-        {
-            var nonce = context.Properties.GetDPoPNonce();
-            if (nonce != null)
-            {
-                context.Response.Headers[HttpHeaders.DPoPNonce] = nonce;
-            }
         }
 
         return Task.CompletedTask;

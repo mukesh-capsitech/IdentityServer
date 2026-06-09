@@ -22,9 +22,11 @@ public class ServerSideTicketStore : IServerSideTicketStore
     private readonly IdentityServerOptions _options;
     private readonly IIssuerNameService _issuerNameService;
     private readonly IServerSideSessionStore _store;
+    private readonly IPersistedGrantStore _persistedGrantStore;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IDataProtector _protector;
     private readonly ILogger<ServerSideTicketStore> _logger;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>
     /// ctor
@@ -32,23 +34,29 @@ public class ServerSideTicketStore : IServerSideTicketStore
     /// <param name="options"></param>
     /// <param name="issuerNameService"></param>
     /// <param name="store"></param>
+    /// <param name="persistedGrantStore"></param>
     /// <param name="dataProtectionProvider"></param>
     /// <param name="httpContextAccessor"></param>
     /// <param name="logger"></param>
+    /// <param name="timeProvider"></param>
     public ServerSideTicketStore(
         IdentityServerOptions options,
         IIssuerNameService issuerNameService,
         IServerSideSessionStore store,
+        IPersistedGrantStore persistedGrantStore,
         IDataProtectionProvider dataProtectionProvider,
         IHttpContextAccessor httpContextAccessor,
-        ILogger<ServerSideTicketStore> logger)
+        ILogger<ServerSideTicketStore> logger,
+        TimeProvider timeProvider)
     {
         _options = options;
         _issuerNameService = issuerNameService;
         _store = store;
+        _persistedGrantStore = persistedGrantStore;
         _httpContextAccessor = httpContextAccessor;
         _protector = dataProtectionProvider.CreateProtector("Duende.SessionManagement.ServerSideTicketStore");
         _logger = logger;
+        _timeProvider = timeProvider;
     }
 
     /// <inheritdoc />
@@ -58,7 +66,7 @@ public class ServerSideTicketStore : IServerSideTicketStore
 
         ArgumentNullException.ThrowIfNull(ticket);
 
-        ticket.SetIssuer(await _issuerNameService.GetCurrentAsync());
+        ticket.SetIssuer(await _issuerNameService.GetCurrentAsync(_httpContextAccessor.HttpContext?.RequestAborted ?? default));
 
         var key = CryptoRandom.CreateUniqueId(format: CryptoRandom.OutputFormat.Hex);
 
@@ -75,8 +83,8 @@ public class ServerSideTicketStore : IServerSideTicketStore
         {
             Key = key,
             Scheme = ticket.AuthenticationScheme,
-            Created = ticket.GetIssued(),
-            Renewed = ticket.GetIssued(),
+            Created = ticket.GetIssued(_timeProvider),
+            Renewed = ticket.GetIssued(_timeProvider),
             Expires = ticket.GetExpiration(),
             SubjectId = ticket.GetSubjectId(),
             SessionId = ticket.GetSessionId(),
@@ -84,7 +92,7 @@ public class ServerSideTicketStore : IServerSideTicketStore
             Ticket = ticket.Serialize(_protector)
         };
 
-        await _store.CreateSessionAsync(session);
+        await _store.CreateSessionAsync(session, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
     }
 
     /// <inheritdoc />
@@ -96,7 +104,7 @@ public class ServerSideTicketStore : IServerSideTicketStore
 
         _logger.LogDebug("Retrieve AuthenticationTicket for key {key}", key);
 
-        var session = await _store.GetSessionAsync(key);
+        var session = await _store.GetSessionAsync(key, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
         if (session == null)
         {
             _logger.LogDebug("No ticket found in store for {key}", key);
@@ -124,7 +132,7 @@ public class ServerSideTicketStore : IServerSideTicketStore
 
         ArgumentNullException.ThrowIfNull(ticket);
 
-        var session = await _store.GetSessionAsync(key);
+        var session = await _store.GetSessionAsync(key, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
         if (session == null)
         {
             // https://github.com/dotnet/aspnetcore/issues/41516#issuecomment-1178076544
@@ -141,7 +149,21 @@ public class ServerSideTicketStore : IServerSideTicketStore
         var isNew = session.SubjectId != sub || session.SessionId != sid;
         if (isNew)
         {
-            session.Created = ticket.GetIssued();
+            _logger.LogDebug("Session overwrite detected for key {key}; revoking grants for prior subject id {subjectId} and session id {sessionId}", key, session.SubjectId, session.SessionId);
+
+            await _persistedGrantStore.RemoveAllAsync(new PersistedGrantFilter
+            {
+                SubjectId = session.SubjectId,
+                SessionId = session.SessionId,
+                Types = [
+                    IdentityServerConstants.PersistedGrantTypes.RefreshToken,
+                    IdentityServerConstants.PersistedGrantTypes.ReferenceToken,
+                    IdentityServerConstants.PersistedGrantTypes.AuthorizationCode,
+                    IdentityServerConstants.PersistedGrantTypes.BackChannelAuthenticationRequest,
+                ]
+            }, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
+
+            session.Created = ticket.GetIssued(_timeProvider);
             session.SubjectId = sub;
             session.SessionId = sid;
         }
@@ -149,14 +171,14 @@ public class ServerSideTicketStore : IServerSideTicketStore
         if (ticket.GetIssuer() == null)
         {
             // when issuing a new cookie on top of an existing cookie, the AuthenticationTicket passed above is new (and not the prior one loaded from the ticket store)
-            ticket.SetIssuer(await _issuerNameService.GetCurrentAsync());
+            ticket.SetIssuer(await _issuerNameService.GetCurrentAsync(_httpContextAccessor.HttpContext?.RequestAborted ?? default));
         }
-        session.Renewed = ticket.GetIssued();
+        session.Renewed = ticket.GetIssued(_timeProvider);
         session.Expires = ticket.GetExpiration();
         session.DisplayName = name;
         session.Ticket = ticket.Serialize(_protector);
 
-        await _store.UpdateSessionAsync(session);
+        await _store.UpdateSessionAsync(session, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
     }
 
     /// <inheritdoc />
@@ -171,7 +193,7 @@ public class ServerSideTicketStore : IServerSideTicketStore
         // There is a somewhat rare scenario where a session has expired and a request to IdentityServer happens prior
         // to the cleanup job running. When that happens, the session is removed but none of the processing to trigger
         // backchannel logouts, etc. happens so we need a way to kick that off and are doing so here.
-        var session = await _store.GetSessionAsync(key);
+        var session = await _store.GetSessionAsync(key, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
         if (session != null)
         {
             var userSession = AsUserSessions([session]).SingleOrDefault();
@@ -181,26 +203,26 @@ public class ServerSideTicketStore : IServerSideTicketStore
             }
         }
 
-        await _store.DeleteSessionAsync(key);
+        await _store.DeleteSessionAsync(key, _httpContextAccessor.HttpContext?.RequestAborted ?? default);
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyCollection<UserSession>> GetSessionsAsync(SessionFilter filter, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<UserSession>> GetSessionsAsync(SessionFilter filter, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("ServerSideTicketStore.GetSessions");
 
-        var sessions = await _store.GetSessionsAsync(filter, cancellationToken);
+        var sessions = await _store.GetSessionsAsync(filter, ct);
 
         return AsUserSessions(sessions);
 
     }
 
     /// <inheritdoc />
-    public async Task<QueryResult<UserSession>> QuerySessionsAsync(SessionQuery filter = null, CancellationToken cancellationToken = default)
+    public async Task<QueryResult<UserSession>> QuerySessionsAsync(SessionQuery filter, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("ServerSideTicketStore.QuerySessions");
 
-        var results = await _store.QuerySessionsAsync(filter, cancellationToken);
+        var results = await _store.QuerySessionsAsync(ct, filter);
 
         var tickets = AsUserSessions(results.Results);
 
@@ -219,11 +241,11 @@ public class ServerSideTicketStore : IServerSideTicketStore
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyCollection<UserSession>> GetAndRemoveExpiredSessionsAsync(int count, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<UserSession>> GetAndRemoveExpiredSessionsAsync(int count, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("ServerSideTicketStore.GetAndRemoveExpiredSessions");
 
-        var sessions = await _store.GetAndRemoveExpiredSessionsAsync(count, cancellationToken);
+        var sessions = await _store.GetAndRemoveExpiredSessionsAsync(count, ct);
 
         return AsUserSessions(sessions);
     }
@@ -237,7 +259,7 @@ public class ServerSideTicketStore : IServerSideTicketStore
                 SessionId = item.Ticket.GetSessionId(),
                 DisplayName = item.Ticket.GetDisplayName(_options.ServerSideSessions.UserDisplayNameClaimType),
                 Created = item.Created,
-                Renewed = item.Ticket.GetIssued(),
+                Renewed = item.Ticket.GetIssued(_timeProvider),
                 Expires = item.Ticket.GetExpiration(),
                 Issuer = item.Ticket.GetIssuer(),
                 ClientIds = item.Ticket.Properties.GetClientList().ToList().AsReadOnly(),

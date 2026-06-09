@@ -2,33 +2,33 @@
 // See LICENSE in the project root for license information.
 
 using Duende.Xunit.Playwright;
+using Duende.Xunit.Playwright.Retries;
 using Hosts.ServiceDefaults;
 using Hosts.Tests.PageModels;
 using Hosts.Tests.TestInfra;
-using Xunit.Abstractions;
 
 namespace Hosts.Tests.Templates;
 
-public class BffBlazorTemplateTests(ITestOutputHelper output, BffHostTestFixture fixture)
-    : BffPlaywrightTestBase(output, fixture)
+public class BffBlazorTemplateTests(BffHostTestFixture fixture)
+    : BffPlaywrightTestBase(fixture)
 {
     public async Task<WebAssemblyPageModel> GoToHome()
     {
-        await Page.GotoAsync(Fixture.GetUrlTo(AppHostServices.TemplateBffBlazor).ToString(), Defaults.PageGotoOptions);
+        _ = await Page.GotoAsync(Fixture.GetUrlTo(AppHostServices.TemplateBffBlazor).ToString(), Defaults.PageGotoOptions);
         return new WebAssemblyPageModel()
         {
             Page = Page
         };
     }
 
-    [SkippableFact]
+    [RetryableFact]
     public async Task Can_login_and_load_local_api()
     {
         await Warmup();
 
         var homePage = await GoToHome();
 
-        await homePage.Login();
+        _ = await homePage.Login();
 
         var weatherPage = await homePage.GoToWeather();
 

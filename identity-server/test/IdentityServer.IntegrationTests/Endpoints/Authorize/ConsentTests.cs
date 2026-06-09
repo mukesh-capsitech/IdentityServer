@@ -10,10 +10,8 @@ using System.Text;
 using Duende.IdentityServer.IntegrationTests.Common;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Stores;
-using Duende.IdentityServer.Stores.Default;
 using Duende.IdentityServer.Stores.Serialization;
 using Duende.IdentityServer.Test;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Duende.IdentityServer.IntegrationTests.Endpoints.Authorize;
 
@@ -22,6 +20,7 @@ public class ConsentTests
     private const string Category = "Authorize and consent tests";
 
     private IdentityServerPipeline _mockPipeline = new IdentityServerPipeline();
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
 
     public ConsentTests()
     {
@@ -115,22 +114,10 @@ public class ConsentTests
         _mockPipeline.ConsentWasCalled.ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task consent_page_should_have_authorization_params(Type storeType)
+    public async Task consent_page_should_have_authorization_params()
     {
-        if (storeType != null)
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-            _mockPipeline.Initialize();
-        }
-
         var user = new IdentityServerUser("bob") { Tenant = "tenant_value" };
         await _mockPipeline.LoginAsync(user.CreatePrincipal());
 
@@ -162,22 +149,10 @@ public class ConsentTests
         _mockPipeline.ConsentRequest.ValidatedResources.RawScopeValues.ShouldBe(["openid", "api1", "api2"], true);
     }
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task consent_response_should_allow_successful_authorization_response(Type storeType)
+    public async Task consent_response_should_allow_successful_authorization_response()
     {
-        if (storeType != null)
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-            _mockPipeline.Initialize();
-        }
-
         await _mockPipeline.LoginAsync("bob");
 
         _mockPipeline.ConsentResponse = new ConsentResponse()
@@ -195,7 +170,7 @@ public class ConsentTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client2/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -227,7 +202,7 @@ public class ConsentTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://server/consent");
 
         response = await _mockPipeline.BrowserClient.GetAsync(response.Headers.Location.ToString());
@@ -239,7 +214,7 @@ public class ConsentTests
         modifiedAuthorizeCallback = modifiedAuthorizeCallback.Replace("api2", "api1%20api2");
 
         response = await _mockPipeline.BrowserClient.GetAsync(modifiedAuthorizeCallback);
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://server/consent");
     }
 
@@ -263,7 +238,7 @@ public class ConsentTests
             state: "123_state",
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client2/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -272,27 +247,15 @@ public class ConsentTests
         authorization.State.ShouldBe("123_state");
     }
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task consent_response_of_temporarily_unavailable_should_return_error_to_client(Type storeType)
+    public async Task consent_response_of_temporarily_unavailable_should_return_error_to_client()
     {
-        if (storeType != null)
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-            _mockPipeline.Initialize();
-        }
-
         await _mockPipeline.LoginAsync("bob");
 
         _mockPipeline.ConsentResponse = new ConsentResponse()
         {
-            Error = AuthorizationError.TemporarilyUnavailable,
+            Error = InteractionError.TemporarilyUnavailable,
             ErrorDescription = "some description"
         };
         _mockPipeline.BrowserClient.StopRedirectingAfter = 2;
@@ -306,7 +269,7 @@ public class ConsentTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client2/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -315,27 +278,15 @@ public class ConsentTests
         authorization.ErrorDescription.ShouldBe("some description");
     }
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task consent_response_of_unmet_authentication_requirements_should_return_error_to_client(Type storeType)
+    public async Task consent_response_of_unmet_authentication_requirements_should_return_error_to_client()
     {
-        if (storeType != null)
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-            _mockPipeline.Initialize();
-        }
-
         await _mockPipeline.LoginAsync("bob");
 
         _mockPipeline.ConsentResponse = new ConsentResponse()
         {
-            Error = AuthorizationError.UnmetAuthenticationRequirements,
+            Error = InteractionError.UnmetAuthenticationRequirements,
             ErrorDescription = "some description"
         };
         _mockPipeline.BrowserClient.StopRedirectingAfter = 2;
@@ -349,7 +300,7 @@ public class ConsentTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client2/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -392,7 +343,7 @@ public class ConsentTests
             ConsumedTime = null,
             Data = serialized
         };
-        await persistedGrantStore.StoreAsync(legacyConsent);
+        await persistedGrantStore.StoreAsync(legacyConsent, _ct);
 
         // Create a session cookie
         await _mockPipeline.LoginAsync("bob");
@@ -410,14 +361,14 @@ public class ConsentTests
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
         // The existing legacy consent should apply - user isn't show consent screen
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client2/callback");
         _mockPipeline.ConsentWasCalled.ShouldBeFalse();
 
         // The legacy consent should be migrated to use a new key...
 
         // Old key shouldn't find anything
-        var grant = await persistedGrantStore.GetAsync(legacyKey);
+        var grant = await persistedGrantStore.GetAsync(legacyKey, _ct);
         grant.ShouldBeNull();
 
         // New key should
@@ -427,7 +378,7 @@ public class ConsentTests
             var bytes = Encoding.UTF8.GetBytes(hexEncodedKeyNoHash);
             var hash = sha.ComputeHash(bytes);
             var hexEncodedKey = BitConverter.ToString(hash).Replace("-", "");
-            grant = await persistedGrantStore.GetAsync(hexEncodedKey);
+            grant = await persistedGrantStore.GetAsync(hexEncodedKey, _ct);
             grant.ShouldNotBeNull();
             grant.ClientId.ShouldBe(clientId);
             grant.SubjectId.ShouldBe(subjectId);

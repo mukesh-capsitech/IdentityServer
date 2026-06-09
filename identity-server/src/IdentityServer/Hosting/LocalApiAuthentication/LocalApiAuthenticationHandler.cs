@@ -100,7 +100,7 @@ public class LocalApiAuthenticationHandler : AuthenticationHandler<LocalApiAuthe
 
         _logger.LogTrace("Token found: {token}", token);
 
-        var tokenResult = await _tokenValidator.ValidateAccessTokenAsync(token, Options.ExpectedScope);
+        var tokenResult = await _tokenValidator.ValidateAccessTokenAsync(token, Options.ExpectedScope, Context.RequestAborted);
         if (tokenResult.IsError)
         {
             _logger.LogTrace("Failed to validate the token");
@@ -111,15 +111,23 @@ public class LocalApiAuthenticationHandler : AuthenticationHandler<LocalApiAuthe
         if (wasDPoPToken)
         {
             var clientId = tokenResult.Claims.FirstOrDefault(x => x.Type == JwtClaimTypes.ClientId)?.Value;
-            var client = await _clientStore.FindEnabledClientByIdAsync(clientId);
+            var client = await _clientStore.FindEnabledClientByIdAsync(clientId, Context.RequestAborted);
             if (client == null)
             {
                 // invalid or missing client id
                 return AuthenticateResult.Fail("Invalid or missing client_id from access token");
             }
 
-            var proofToken = Context.Request.Headers[OidcConstants.HttpHeaders.DPoP].FirstOrDefault();
-            var validationContext = new DPoPProofValidatonContext
+            var dpopHeader = Context.Request.Headers[OidcConstants.HttpHeaders.DPoP];
+            if (dpopHeader.Count > 1)
+            {
+                Context.Items["DPoP-Error"] = OidcConstants.TokenErrors.InvalidDPoPProof;
+                Context.Items["DPoP-ErrorDescription"] = "Too many DPoP headers provided.";
+                return AuthenticateResult.Fail("Too many DPoP headers provided.");
+            }
+
+            var proofToken = dpopHeader.FirstOrDefault();
+            var validationContext = new DPoPProofValidationContext
             {
                 ProofToken = proofToken,
                 Method = Context.Request.Method,
@@ -131,7 +139,7 @@ public class LocalApiAuthenticationHandler : AuthenticationHandler<LocalApiAuthe
                 ClientClockSkew = client.DPoPClockSkew,
             };
 
-            var dpopResult = await _dpopValidator.ValidateAsync(validationContext);
+            var dpopResult = await _dpopValidator.ValidateAsync(validationContext, Context.RequestAborted);
             if (dpopResult.IsError)
             {
                 // we need to stash these values away so they are available later when the Challenge method is called later

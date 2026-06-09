@@ -73,7 +73,7 @@ public class CustomAuthorizeResponseGeneratorTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ShouldNotBeNull();
         response.Headers.Location.ToString().ShouldStartWith("https://client1/callback");
 
@@ -85,18 +85,18 @@ public class CustomAuthorizeResponseGeneratorTests
 
 public class CustomAuthorizeResponseGenerator(
     IdentityServerOptions options,
-    IClock clock,
+    TimeProvider timeProvider,
     ITokenService tokenService,
     IKeyMaterialService keyMaterialService,
     IAuthorizationCodeStore authorizationCodeStore,
     ILogger<AuthorizeResponseGenerator> logger,
     IEventService events)
-    : AuthorizeResponseGenerator(options, clock, tokenService, keyMaterialService, authorizationCodeStore, logger,
+    : AuthorizeResponseGenerator(options, timeProvider, tokenService, keyMaterialService, authorizationCodeStore, logger,
         events)
 {
-    public override async Task<AuthorizeResponse> CreateResponseAsync(ValidatedAuthorizeRequest request)
+    public override async Task<AuthorizeResponse> CreateResponseAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
-        var baseResponse = await base.CreateResponseAsync(request).ConfigureAwait(false);
+        var baseResponse = await base.CreateResponseAsync(request, ct).ConfigureAwait(false);
         if (!baseResponse.IsError)
         {
             baseResponse.CustomParameters.Add("custom_parameter", "custom_value");

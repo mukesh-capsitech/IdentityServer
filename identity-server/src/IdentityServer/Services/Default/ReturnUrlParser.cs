@@ -1,7 +1,7 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
-
+#nullable enable
 using Duende.IdentityServer.Models;
 
 namespace Duende.IdentityServer.Services;
@@ -23,14 +23,15 @@ public class ReturnUrlParser
     /// Parses the return URL.
     /// </summary>
     /// <param name="returnUrl">The return URL.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual async Task<AuthorizationRequest> ParseAsync(string returnUrl)
+    public virtual async Task<IAuthenticationContext?> ParseAsync(string returnUrl, Ct ct)
     {
         using var activity = Tracing.ValidationActivitySource.StartActivity("ReturnUrlParser.Parse");
 
         foreach (var parser in _parsers)
         {
-            var result = await parser.ParseAsync(returnUrl);
+            var result = await parser.ParseAsync(returnUrl, ct);
             if (result != null)
             {
                 return result;

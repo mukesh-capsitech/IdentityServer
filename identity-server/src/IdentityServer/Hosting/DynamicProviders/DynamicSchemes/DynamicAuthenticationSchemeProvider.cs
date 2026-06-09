@@ -4,6 +4,7 @@
 
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Configuration.DependencyInjection;
+using Duende.IdentityServer.Licensing;
 using Duende.IdentityServer.Licensing.V2;
 using Duende.IdentityServer.Stores;
 using Microsoft.AspNetCore.Authentication;
@@ -24,6 +25,7 @@ internal class DynamicAuthenticationSchemeProvider : IAuthenticationSchemeProvid
     public DynamicAuthenticationSchemeProvider(
         Decorator<IAuthenticationSchemeProvider> inner,
         DynamicProviderOptions options,
+        IdentityServerLicenseValidator licenseValidator,
         LicenseUsageTracker licenseUsageTracker,
         IHttpContextAccessor httpContextAccessor,
         ILogger<DynamicAuthenticationSchemeProvider> logger)
@@ -83,14 +85,13 @@ internal class DynamicAuthenticationSchemeProvider : IAuthenticationSchemeProvid
         var dynamicScheme = cache.Get(name);
         if (dynamicScheme == null)
         {
-            var idp = await store.GetBySchemeAsync(name);
+            var idp = await store.GetBySchemeAsync(name, _httpContextAccessor.HttpContext.RequestAborted);
             if (idp != null && idp.Enabled)
             {
                 var providerType = _options.FindProviderType(idp.Type);
                 if (providerType != null)
                 {
-                    IdentityServerLicenseValidator.Instance.ValidateDynamicProviders();
-                    _licenseUsageTracker.FeatureUsed(LicenseFeature.DynamicProviders);
+                    _licenseUsageTracker.DynamicProvidersUsed();
                     dynamicScheme = new DynamicAuthenticationScheme(idp, providerType.HandlerType);
                     cache.Add(name, dynamicScheme);
                 }

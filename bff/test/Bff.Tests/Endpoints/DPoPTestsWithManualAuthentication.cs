@@ -7,13 +7,12 @@ using Duende.Bff.Tests.TestInfra;
 using Duende.Bff.Yarp;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Xunit.Abstractions;
 
 namespace Duende.Bff.Tests.Endpoints;
 
-public class DPoPTestsWithManualAuthentication(ITestOutputHelper output) : BffTestBase(output), IAsyncLifetime
+public class DPoPTestsWithManualAuthentication : BffTestBase, IAsyncLifetime
 {
-    public override async Task InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
         Bff.EnableBackChannelHandler = false;
         var idSrvClient = IdentityServer.AddClient(The.ClientId, Bff.Url());
@@ -22,7 +21,7 @@ public class DPoPTestsWithManualAuthentication(ITestOutputHelper output) : BffTe
 
         Bff.OnConfigureServices += services =>
         {
-            services.AddAuthentication(opt =>
+            _ = services.AddAuthentication(opt =>
                 {
                     opt.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
                     opt.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
@@ -39,7 +38,7 @@ public class DPoPTestsWithManualAuthentication(ITestOutputHelper output) : BffTe
         Bff.OnConfigureBff += bff => bff.AddRemoteApis();
         Bff.OnConfigureApp += app =>
         {
-            app.MapRemoteBffApiEndpoint(The.Path, Api.Url())
+            _ = app.MapRemoteBffApiEndpoint(The.Path, Api.Url())
                 .WithAccessToken(RequiredTokenType.Client)
                 ;
         };
@@ -49,9 +48,9 @@ public class DPoPTestsWithManualAuthentication(ITestOutputHelper output) : BffTe
     }
 
     [Fact]
+    //// Can login with dpop doesn't work
     public async Task When_logging_in_then_dpop_is_sent() =>
-        //// Can login with dpop doesn't work
-        await Bff.BrowserClient.Login()
+        _ = await Bff.BrowserClient.Login()
             .CheckHttpStatusCode();
 
     [Fact]

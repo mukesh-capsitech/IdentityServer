@@ -4,7 +4,7 @@
 using System.Diagnostics;
 using System.Net;
 
-namespace Duende.AspNetCore.TestFramework;
+namespace Duende.AspNetCore.Authentication.JwtBearer.TestFramework;
 
 public class TestBrowserClient : HttpClient
 {
@@ -15,7 +15,7 @@ public class TestBrowserClient : HttpClient
         public HttpResponseMessage LastResponse { get; private set; } = default!;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-            CancellationToken cancellationToken)
+            Ct ct)
         {
             CurrentUri = request.RequestUri!;
             var cookieHeader = CookieContainer.GetCookieHeader(request.RequestUri!);
@@ -24,7 +24,7 @@ public class TestBrowserClient : HttpClient
                 request.Headers.Add("Cookie", cookieHeader);
             }
 
-            var response = await base.SendAsync(request, cancellationToken);
+            var response = await base.SendAsync(request, ct);
 
             if (response.Headers.Contains("Set-Cookie"))
             {
@@ -71,7 +71,7 @@ public class TestBrowserClient : HttpClient
     {
         LastResponse.StatusCode.ShouldBe((HttpStatusCode)302);
         var location = LastResponse.Headers.Location!.ToString();
-        await GetAsync(location);
+        _ = await GetAsync(location);
     }
 
     // TODO - Finish conversion from CSQuery to AngleSharp (CSQuery is unmaintained)
@@ -84,7 +84,7 @@ public class TestBrowserClient : HttpClient
     // {
     //     return ReadFormAsync(LastResponse, selector);
     // }
-    //     
+    //
     // public async Task<HtmlForm> ReadFormAsync(HttpResponseMessage response, string? selector = null)
     // {
     //     response.StatusCode.ShouldBe(HttpStatusCode.OK);

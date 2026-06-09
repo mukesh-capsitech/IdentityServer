@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Duende.IdentityServer.EntityFramework.Storage</PackageId>
+    <AssemblyName>Duende.IdentityServer.EntityFramework.Storage</AssemblyName>
+    <RootNamespace>Duende.IdentityServer.EntityFramework.Storage</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>EntityFramework persistence layer for Duende IdentityServer</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Storage\IdentityServer.Storage.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Telemetry\Tracing.cs">
+      <Link>Tracing.cs</Link>
+    </Compile>
+    <Compile Include="..\Shared\Extensions\StringExtensions.cs">
+      <Link>Extensions\StringExtensions.cs</Link>
+    </Compile>
+  </ItemGroup>
+
+</Project>

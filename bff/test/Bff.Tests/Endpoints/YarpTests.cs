@@ -7,26 +7,25 @@ using Duende.Bff.DynamicFrontends;
 using Duende.Bff.Tests.TestFramework;
 using Duende.Bff.Tests.TestInfra;
 using Duende.Bff.Yarp;
-using Xunit.Abstractions;
 using Yarp.ReverseProxy.Configuration;
 
 namespace Duende.Bff.Tests.Endpoints;
 
 public class YarpTests : BffTestBase
 {
-    public YarpTests(ITestOutputHelper output) : base(output) =>
+    public YarpTests() : base() =>
         Bff.OnConfigureApp += app =>
         {
-            app.MapReverseProxy(proxyApp =>
+            _ = app.MapReverseProxy(proxyApp =>
             {
-                proxyApp.UseAntiforgeryCheck();
+                _ = proxyApp.UseAntiforgeryCheck();
             });
         };
 
-    private void ConfigureYarp(RouteConfig routeConfig) =>
+    private void ConfigureYarp(RouteConfig routeConfig, ClusterConfig? clusterConfig = null) =>
         Bff.OnConfigureBff += bff =>
         {
-            bff.AddYarpConfig([routeConfig], [Some.ClusterConfig(Api)]);
+            _ = bff.AddYarpConfig([routeConfig], [clusterConfig ?? Some.ClusterConfig(Api)]);
         };
 
     [Theory]
@@ -39,7 +38,7 @@ public class YarpTests : BffTestBase
         await ConfigureBff(setup);
 
 
-        await Bff.BrowserClient.CallBffHostApi(
+        _ = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
             expectedStatusCode: HttpStatusCode.OK
         );
@@ -82,7 +81,7 @@ public class YarpTests : BffTestBase
 
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.CallBffHostApi(
+        _ = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
             expectedStatusCode: HttpStatusCode.OK
         );
@@ -96,7 +95,7 @@ public class YarpTests : BffTestBase
 
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.CallBffHostApi(
+        _ = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
             expectedStatusCode: HttpStatusCode.Unauthorized
         );
@@ -149,7 +148,7 @@ public class YarpTests : BffTestBase
         ConfigureYarp(Some.RouteConfig().WithAccessToken(RequiredTokenType.User));
 
         await ConfigureBff(setup);
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath
@@ -171,7 +170,7 @@ public class YarpTests : BffTestBase
 
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
@@ -191,7 +190,7 @@ public class YarpTests : BffTestBase
         ConfigureYarp(Some.RouteConfig().WithAccessToken(RequiredTokenType.User));
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
@@ -211,7 +210,7 @@ public class YarpTests : BffTestBase
         ConfigureYarp(Some.RouteConfig().WithAccessToken(RequiredTokenType.UserOrNone));
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
@@ -231,7 +230,7 @@ public class YarpTests : BffTestBase
         ConfigureYarp(Some.RouteConfig().WithAccessToken(RequiredTokenType.Client));
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath
@@ -250,7 +249,7 @@ public class YarpTests : BffTestBase
         ConfigureYarp(Some.RouteConfig().WithAccessToken(RequiredTokenType.UserOrClient));
         await ConfigureBff(setup);
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath
@@ -282,7 +281,7 @@ public class YarpTests : BffTestBase
 
         AddOrUpdateFrontend(frontEnd);
 
-        await Bff.BrowserClient.Login("/somepath");
+        _ = await Bff.BrowserClient.Login("/somepath");
         ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
             path: "/somepath" + The.PathAndSubPath
         );
@@ -301,9 +300,9 @@ public class YarpTests : BffTestBase
 
         await ConfigureBff(setup);
         Api.ApiStatusCodeToReturn = HttpStatusCode.Unauthorized;
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
-        await Bff.BrowserClient.CallBffHostApi(
+        _ = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
             expectedStatusCode: HttpStatusCode.Unauthorized
         );
@@ -317,11 +316,50 @@ public class YarpTests : BffTestBase
 
         await ConfigureBff(setup);
         Api.ApiStatusCodeToReturn = HttpStatusCode.Forbidden;
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
-        await Bff.BrowserClient.CallBffHostApi(
+        _ = await Bff.BrowserClient.CallBffHostApi(
             path: The.PathAndSubPath,
             expectedStatusCode: HttpStatusCode.Forbidden
         );
+    }
+
+    [Theory]
+    [MemberData(nameof(AllSetups))]
+    public async Task anonymous_call_with_user_token_requirement_on_cluster_should_fail(BffSetupType setup)
+    {
+        // Token type set on cluster only, NOT on the route
+        ConfigureYarp(
+            Some.RouteConfig(),
+            Some.ClusterConfig(Api).WithAccessToken(RequiredTokenType.User)
+        );
+
+        await ConfigureBff(setup);
+
+        _ = await Bff.BrowserClient.CallBffHostApi(
+            path: The.PathAndSubPath,
+            expectedStatusCode: HttpStatusCode.Unauthorized
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(AllSetups))]
+    public async Task authenticated_call_with_user_token_requirement_on_cluster_should_succeed(BffSetupType setup)
+    {
+        // Token type set on cluster only, NOT on the route
+        ConfigureYarp(
+            Some.RouteConfig(),
+            Some.ClusterConfig(Api).WithAccessToken(RequiredTokenType.User)
+        );
+
+        await ConfigureBff(setup);
+        _ = await Bff.BrowserClient.Login();
+
+        ApiCallDetails apiResult = await Bff.BrowserClient.CallBffHostApi(
+            path: The.PathAndSubPath
+        );
+
+        apiResult.Sub.ShouldBe(The.Sub);
+        apiResult.ClientId.ShouldBe(The.ClientId);
     }
 }

@@ -1,12 +1,12 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
-
 #nullable enable
 
 using System.Collections.Specialized;
 using Duende.IdentityModel;
 using Duende.IdentityServer.Extensions;
+using Duende.IdentityServer.Saml.Models;
 using Duende.IdentityServer.Validation;
 
 namespace Duende.IdentityServer.Models;
@@ -47,7 +47,9 @@ public class LogoutMessage
             SubjectId = request.Subject?.GetSubjectId();
             SessionId = request.SessionId;
             ClientIds = request.ClientIds;
+            SamlSessions = request.SamlSessions;
             UiLocales = request.UiLocales;
+            RequiresConfirmation = request.RequiresConfirmation;
 
             if (request.PostLogOutUri != null)
             {
@@ -88,12 +90,43 @@ public class LogoutMessage
     /// <summary>
     ///  Ids of clients known to have an authentication session for user at end session time
     /// </summary>
-    public IEnumerable<string>? ClientIds { get; set; }
+    public IReadOnlyCollection<string>? ClientIds { get; set; }
+
+    /// <summary>
+    /// Gets or sets the EntityId of the SAML Service Provider that initiated logout.
+    /// Null if this is not a SAML-initiated logout.
+    /// </summary>
+    public string? SamlServiceProviderEntityId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the ID of the SAML LogoutRequest being responded to.
+    /// Null if this is not a SAML-initiated logout.
+    /// </summary>
+    public string? SamlLogoutRequestId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the SAML RelayState parameter to return to the SP.
+    /// Null if this is not a SAML-initiated logout or no RelayState was provided.
+    /// </summary>
+    public string? SamlRelayState { get; set; }
+
+    /// <summary>
+    /// SAML Service Provider sessions for the user at logout time.
+    /// Contains full session data required for logout notifications.
+    /// </summary>
+    public IReadOnlyCollection<SamlSpSessionData>? SamlSessions { get; set; }
 
     /// <summary>
     /// The UI locales.
     /// </summary>
     public string? UiLocales { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the logout UI should prompt the user to confirm
+    /// the logout. Set to <c>true</c> when the id_token_hint validation returns
+    /// <see cref="Duende.IdentityServer.Validation.EndSessionHintValidationOutcome.RequiresConfirmation"/>.
+    /// </summary>
+    public bool RequiresConfirmation { get; set; }
 
     /// <summary>
     /// Gets the entire parameter collection.
@@ -103,7 +136,11 @@ public class LogoutMessage
     /// <summary>
     ///  Flag to indicate if the payload contains useful information or not to avoid serialization.
     /// </summary>
-    internal bool ContainsPayload => ClientId.IsPresent() || ClientIds?.Any() == true;
+    internal bool ContainsPayload => ClientId.IsPresent()
+        || ClientIds?.Count > 0
+        || SamlServiceProviderEntityId.IsPresent()
+        || SamlSessions?.Count > 0
+        || RequiresConfirmation;
 }
 
 /// <summary>
@@ -127,6 +164,11 @@ public class LogoutRequest
             SessionId = message.SessionId;
             ClientIds = message.ClientIds;
             UiLocales = message.UiLocales;
+            SamlServiceProviderEntityId = message.SamlServiceProviderEntityId;
+            SamlLogoutRequestId = message.SamlLogoutRequestId;
+            SamlRelayState = message.SamlRelayState;
+            SamlSessions = message.SamlSessions;
+            RequiresConfirmation = message.RequiresConfirmation;
             Parameters = message.Parameters.FromFullDictionary();
         }
 
@@ -161,12 +203,49 @@ public class LogoutRequest
     /// <summary>
     ///  Ids of clients known to have an authentication session for user at end session time
     /// </summary>
-    public IEnumerable<string>? ClientIds { get; set; }
+    public IReadOnlyCollection<string>? ClientIds { get; set; }
+
+    /// <summary>
+    /// Gets or sets the EntityId of the SAML Service Provider that initiated logout.
+    /// Null if this is not a SAML-initiated logout.
+    /// </summary>
+    public string? SamlServiceProviderEntityId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the ID of the SAML LogoutRequest being responded to.
+    /// Null if this is not a SAML-initiated logout.
+    /// </summary>
+    public string? SamlLogoutRequestId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the SAML RelayState parameter to return to the SP.
+    /// Null if this is not a SAML-initiated logout or no RelayState was provided.
+    /// </summary>
+    public string? SamlRelayState { get; set; }
+
+    /// <summary>
+    /// SAML Service Provider sessions for the user at logout time.
+    /// Contains full session data required for logout notifications.
+    /// </summary>
+    public IReadOnlyCollection<SamlSpSessionData>? SamlSessions { get; set; }
 
     /// <summary>
     /// The UI locales.
     /// </summary>
     public string? UiLocales { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the logout UI should prompt the user to confirm
+    /// the logout. Set to <c>true</c> when the id_token_hint validation returns
+    /// <see cref="Duende.IdentityServer.Validation.EndSessionHintValidationOutcome.RequiresConfirmation"/>.
+    /// </summary>
+    /// <remarks>
+    /// This flag is advisory — the logout UI must respect <see cref="ShowSignoutPrompt"/>
+    /// to enforce the confirmation prompt. Custom logout UI implementations must check
+    /// <see cref="ShowSignoutPrompt"/> to meet the OIDC spec's requirement to prompt the user
+    /// when the id_token_hint does not match the current session.
+    /// </remarks>
+    public bool RequiresConfirmation { get; set; }
 
     /// <summary>
     /// Gets the entire parameter collection.
@@ -187,5 +266,5 @@ public class LogoutRequest
     /// <value>
     ///   <c>true</c> if the signout prompt should be shown; otherwise, <c>false</c>.
     /// </value>
-    public bool ShowSignoutPrompt => ClientId.IsMissing();
+    public bool ShowSignoutPrompt => ClientId.IsMissing() || RequiresConfirmation;
 }

@@ -14,32 +14,28 @@ namespace Duende.IdentityServer.Test;
 public class TestUserResourceOwnerPasswordValidator : IResourceOwnerPasswordValidator
 {
     private readonly TestUserStore _users;
-    private readonly IClock _clock;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TestUserResourceOwnerPasswordValidator"/> class.
     /// </summary>
     /// <param name="users">The users.</param>
-    /// <param name="clock">The clock.</param>
-    public TestUserResourceOwnerPasswordValidator(TestUserStore users, IClock clock)
+    /// <param name="timeProvider">The time provider.</param>
+    public TestUserResourceOwnerPasswordValidator(TestUserStore users, TimeProvider timeProvider)
     {
         _users = users;
-        _clock = clock;
+        _timeProvider = timeProvider;
     }
 
-    /// <summary>
-    /// Validates the resource owner password credential
-    /// </summary>
-    /// <param name="context">The context.</param>
-    /// <returns></returns>
-    public Task ValidateAsync(ResourceOwnerPasswordValidationContext context)
+    /// <inheritdoc/>
+    public Task ValidateAsync(ResourceOwnerPasswordValidationContext context, Ct ct)
     {
         if (_users.ValidateCredentials(context.UserName, context.Password))
         {
             var user = _users.FindByUsername(context.UserName);
             context.Result = new GrantValidationResult(
                 user.SubjectId ?? throw new ArgumentException("Subject ID not set", nameof(user.SubjectId)),
-                OidcConstants.AuthenticationMethods.Password, _clock.UtcNow.UtcDateTime,
+                OidcConstants.AuthenticationMethods.Password, _timeProvider.GetUtcNow().UtcDateTime,
                 user.Claims);
         }
 

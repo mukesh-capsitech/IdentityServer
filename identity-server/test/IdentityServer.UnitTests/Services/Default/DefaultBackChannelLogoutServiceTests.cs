@@ -10,17 +10,17 @@ using Duende.IdentityServer.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using UnitTests.Common;
-using UnitTests.Services.Default.KeyManagement;
 using UnitTests.Validation.Setup;
 
 namespace UnitTests.Services.Default;
 
 public class DefaultBackChannelLogoutServiceTests
 {
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
     private class ServiceTestHarness : DefaultBackChannelLogoutService
     {
         public ServiceTestHarness(
-            IClock clock,
+            TimeProvider clock,
             IIdentityServerTools tools,
             ILogoutNotificationService logoutNotificationService,
             IBackChannelLogoutHttpClient backChannelLogoutHttpClient,
@@ -32,7 +32,7 @@ public class DefaultBackChannelLogoutServiceTests
 
 
         // CreateTokenAsync is protected, so we use this wrapper to exercise it in our tests
-        public async Task<string> ExerciseCreateTokenAsync(BackChannelLogoutRequest request) => await CreateTokenAsync(request);
+        public async Task<string> ExerciseCreateTokenAsync(BackChannelLogoutRequest request, Ct ct) => await CreateTokenAsync(request, ct);
     }
 
     [Fact]
@@ -44,13 +44,13 @@ public class DefaultBackChannelLogoutServiceTests
         var signingKey = new SigningCredentials(CryptoHelper.CreateRsaSecurityKey(), CryptoHelper.GetRsaSigningAlgorithmValue(IdentityServerConstants.RsaSigningAlgorithm.RS256));
         mockKeyMaterialService.SigningCredentials.Add(signingKey);
 
-        var tokenCreation = new DefaultTokenCreationService(new MockClock(), mockKeyMaterialService, TestIdentityServerOptions.Create(), TestLogger.Create<DefaultTokenCreationService>());
+        var tokenCreation = new DefaultTokenCreationService(new FakeTimeProvider(), mockKeyMaterialService, TestIdentityServerOptions.Create(), TestLogger.Create<DefaultTokenCreationService>());
 
         var issuerNameService = new TestIssuerNameService(expected);
         var tools = new IdentityServerTools(
             issuerNameService,
             tokenCreation,
-            new MockClock(),
+            new FakeTimeProvider(),
             TestIdentityServerOptions.Create()
         );
 
@@ -59,7 +59,7 @@ public class DefaultBackChannelLogoutServiceTests
         {
             ClientId = "test_client",
             SubjectId = "test_sub",
-        });
+        }, _ct);
 
 
         var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(Base64Url.DecodeFromChars(rawToken.Split('.')[1]));

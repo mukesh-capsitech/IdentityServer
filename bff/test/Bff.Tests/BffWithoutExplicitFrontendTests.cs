@@ -3,17 +3,15 @@
 
 using Duende.Bff.Tests.TestInfra;
 using Duende.IdentityServer.Extensions;
-using Xunit.Abstractions;
-
 namespace Duende.Bff.Tests;
 
-public class BffWithoutExplicitFrontendTests(ITestOutputHelper output) : BffTestBase(output)
+public class BffWithoutExplicitFrontendTests : BffTestBase
 {
-    public override async Task InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
         Bff.OnConfigureApp += app =>
         {
-            app.MapGet("/secret", (HttpContext c, CT ct) =>
+            _ = app.MapGet("/secret", (HttpContext c, Ct ct) =>
             {
                 if (!c.User.IsAuthenticated())
                 {
@@ -46,14 +44,14 @@ public class BffWithoutExplicitFrontendTests(ITestOutputHelper output) : BffTest
     {
         await InitializeAsync();
 
-        await Bff.BrowserClient.Login()
+        _ = await Bff.BrowserClient.Login()
             .CheckHttpStatusCode();
 
-        await Bff.BrowserClient.GetAsync("/secret")
+        _ = await Bff.BrowserClient.GetAsync("/secret")
             .CheckHttpStatusCode();
 
         var cookie = Bff.BrowserClient.Cookies.GetCookies(Bff.Url("/somepath")).FirstOrDefault();
-        cookie.ShouldNotBeNull();
+        _ = cookie.ShouldNotBeNull();
         cookie.HttpOnly.ShouldBeTrue();
         cookie.Name.ShouldBe(Constants.Cookies.DefaultCookieName);
         cookie.Secure.ShouldBeTrue();

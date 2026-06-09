@@ -3,11 +3,9 @@
 
 using Duende.Bff.Tests.TestInfra;
 using Duende.IdentityServer.Stores;
-using Xunit.Abstractions;
-
 namespace Duende.Bff.Tests.SessionManagement;
 
-public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(output)
+public class RevokeRefreshTokenTests : BffTestBase
 {
     [Theory, MemberData(nameof(AllSetups))]
     public async Task logout_should_revoke_refreshtoken(BffSetupType setup)
@@ -18,26 +16,26 @@ public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(out
             options.Scope.Add("offline_access");
         });
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         {
             var store = IdentityServer.Resolve<IPersistedGrantStore>();
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             var rt = grants.Single(x => x.Type == "refresh_token");
-            rt.ShouldNotBeNull();
+            _ = rt.ShouldNotBeNull();
         }
 
-        await Bff.BrowserClient.Logout();
+        _ = await Bff.BrowserClient.Logout();
 
         {
             var store = IdentityServer.Resolve<IPersistedGrantStore>();
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             grants.ShouldBeEmpty();
         }
     }
@@ -53,28 +51,28 @@ public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(out
 
         Bff.BffOptions.RevokeRefreshTokenOnLogout = false;
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         {
             var store = IdentityServer.Resolve<IPersistedGrantStore>();
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             var rt = grants.Single(x => x.Type == "refresh_token");
-            rt.ShouldNotBeNull();
+            _ = rt.ShouldNotBeNull();
         }
 
-        await Bff.BrowserClient.Logout();
+        _ = await Bff.BrowserClient.Logout();
 
         {
             var store = IdentityServer.Resolve<IPersistedGrantStore>();
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             var rt = grants.Single(x => x.Type == "refresh_token");
-            rt.ShouldNotBeNull();
+            _ = rt.ShouldNotBeNull();
         }
     }
 
@@ -95,16 +93,16 @@ public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(out
             client.BackChannelLogoutSessionRequired = true;
         }
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         {
             var store = IdentityServer.Resolve<IPersistedGrantStore>();
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             var rt = grants.Single(x => x.Type == "refresh_token");
-            rt.ShouldNotBeNull();
+            _ = rt.ShouldNotBeNull();
         }
 
         await Bff.BrowserClient.RevokeIdentityServerSession();
@@ -114,7 +112,7 @@ public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(out
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             grants.ShouldBeEmpty();
         }
     }
@@ -140,16 +138,16 @@ public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(out
             client.BackChannelLogoutSessionRequired = true;
         }
 
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         {
             var store = IdentityServer.Resolve<IPersistedGrantStore>();
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             var rt = grants.Single(x => x.Type == "refresh_token");
-            rt.ShouldNotBeNull();
+            _ = rt.ShouldNotBeNull();
         }
 
         await Bff.BrowserClient.RevokeIdentityServerSession();
@@ -159,9 +157,9 @@ public class RevokeRefreshTokenTests(ITestOutputHelper output) : BffTestBase(out
             var grants = await store.GetAllAsync(new PersistedGrantFilter
             {
                 SubjectId = The.Sub
-            });
+            }, CancellationToken.None);
             var rt = grants.Single(x => x.Type == "refresh_token");
-            rt.ShouldNotBeNull();
+            _ = rt.ShouldNotBeNull();
         }
     }
 }

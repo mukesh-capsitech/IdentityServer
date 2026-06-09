@@ -32,9 +32,9 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     protected readonly IdentityServerOptions Options;
 
     /// <summary>
-    /// The clock
+    /// The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// The replay cache
@@ -57,21 +57,21 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     public DefaultDPoPProofValidator(
         IdentityServerOptions options,
         IReplayCache replayCache,
-        IClock clock,
+        TimeProvider timeProvider,
         IDataProtectionProvider dataProtectionProvider,
         ILogger<DefaultDPoPProofValidator> logger)
     {
         Options = options;
-        Clock = clock;
+        TimeProvider = timeProvider;
         ReplayCache = replayCache;
         DataProtector = dataProtectionProvider.CreateProtector(DataProtectorPurpose);
         Logger = logger;
     }
 
     /// <inheritdoc/>
-    public async Task<DPoPProofValidatonResult> ValidateAsync(DPoPProofValidatonContext context)
+    public async Task<DPoPProofValidationResult> ValidateAsync(DPoPProofValidationContext context, Ct ct)
     {
-        var result = new DPoPProofValidatonResult() { IsError = false };
+        var result = new DPoPProofValidationResult() { IsError = false };
 
         try
         {
@@ -96,7 +96,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
                 return result;
             }
 
-            await ValidatePayloadAsync(context, result);
+            await ValidatePayloadAsync(context, result, ct);
             if (result.IsError)
             {
                 Logger.LogDebug("Failed to validate DPoP payload");
@@ -120,7 +120,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// <summary>
     /// Validates the header.
     /// </summary>
-    protected virtual Task ValidateHeaderAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual Task ValidateHeaderAsync(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
         JsonWebToken token;
         var handler = new JsonWebTokenHandler();
@@ -242,7 +242,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// <summary>
     /// Validates the signature.
     /// </summary>
-    protected virtual async Task ValidateSignatureAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual async Task ValidateSignatureAsync(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
         Microsoft.IdentityModel.Tokens.TokenValidationResult tokenValidationResult;
 
@@ -251,7 +251,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
             var key = new Microsoft.IdentityModel.Tokens.JsonWebKey(result.JsonWebKey);
             var tvp = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
             {
-#pragma warning disable CA5404 // This is intentional
+#pragma warning disable CA5404 // DPoP proof tokens (RFC 9449) are self-issued by clients with no issuer/audience; freshness is validated separately in ValidatePayloadAsync/ValidateFreshnessAsync
                 ValidateAudience = false,
                 ValidateIssuer = false,
                 ValidateLifetime = false,
@@ -284,7 +284,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// <summary>
     /// Validates the payload.
     /// </summary>
-    protected virtual async Task ValidatePayloadAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual async Task ValidatePayloadAsync(DPoPProofValidationContext context, DPoPProofValidationResult result, Ct ct)
     {
         if (context.ValidateAccessToken)
         {
@@ -331,7 +331,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
             return;
         }
 
-        if (!result.Payload.TryGetValue(JwtClaimTypes.DPoPHttpUrl, out var htu) || context.Url?.Equals(htu) == false)
+        if (!result.Payload.TryGetValue(JwtClaimTypes.DPoPHttpUrl, out var htu) || !IsHtuMatch(context.Url, htu as string))
         {
             result.IsError = true;
             result.ErrorDescription = "Invalid 'htu' value.";
@@ -370,7 +370,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
         }
 
         // we do replay at the end so we only add to the reply cache if everything else is ok
-        await ValidateReplayAsync(context, result);
+        await ValidateReplayAsync(context, result, ct);
         if (result.IsError)
         {
             result.ErrorDescription = "Detected replay of DPoP proof token.";
@@ -379,11 +379,11 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     }
 
     /// <summary>
-    /// Validates is the token has been replayed.
+    /// Validates if the token has been replayed.
     /// </summary>
-    protected virtual async Task ValidateReplayAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual async Task ValidateReplayAsync(DPoPProofValidationContext context, DPoPProofValidationResult result, Ct ct)
     {
-        if (await ReplayCache.ExistsAsync(ReplayCachePurpose, result.TokenId))
+        if (await ReplayCache.ExistsAsync(ReplayCachePurpose, result.TokenId, ct))
         {
             Logger.LogDebug("Detected DPoP proof token replay for jti {jti}", result.TokenId);
             result.IsError = true;
@@ -410,13 +410,13 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
 
         Logger.LogDebug("Adding proof token with jti {jti} to replay cache for duration {cacheDuration}", result.TokenId, cacheDuration);
 
-        await ReplayCache.AddAsync(ReplayCachePurpose, result.TokenId, Clock.UtcNow.Add(cacheDuration));
+        await ReplayCache.AddAsync(ReplayCachePurpose, result.TokenId, TimeProvider.GetUtcNow().Add(cacheDuration), ct);
     }
 
     /// <summary>
     /// Validates the freshness.
     /// </summary>
-    protected virtual async Task ValidateFreshnessAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual async Task ValidateFreshnessAsync(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
         var validateIat = (context.ExpirationValidationMode & DPoPTokenExpirationValidationMode.Iat) == DPoPTokenExpirationValidationMode.Iat;
         if (validateIat)
@@ -442,7 +442,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// <summary>
     /// Validates the freshness of the iat value.
     /// </summary>
-    protected virtual Task ValidateIatAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual Task ValidateIatAsync(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
         if (IsExpired(context, result, context.ClientClockSkew, result.IssuedAt.Value))
         {
@@ -457,7 +457,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// <summary>
     /// Validates the freshness of the nonce value.
     /// </summary>
-    protected virtual async Task ValidateNonceAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual async Task ValidateNonceAsync(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
         if (result.Nonce.IsMissing())
         {
@@ -496,9 +496,9 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// Creates a nonce value to return to the client.
     /// </summary>
     /// <returns></returns>
-    protected virtual string CreateNonce(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual string CreateNonce(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
-        var now = Clock.UtcNow.ToUnixTimeSeconds();
+        var now = TimeProvider.GetUtcNow().ToUnixTimeSeconds();
         return DataProtector.Protect(now.ToString(CultureInfo.InvariantCulture));
     }
 
@@ -506,7 +506,7 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// Reads the time the nonce was created.
     /// </summary>
     /// <returns></returns>
-    protected virtual ValueTask<long> GetUnixTimeFromNonceAsync(DPoPProofValidatonContext context, DPoPProofValidatonResult result)
+    protected virtual ValueTask<long> GetUnixTimeFromNonceAsync(DPoPProofValidationContext context, DPoPProofValidationResult result)
     {
         try
         {
@@ -528,9 +528,9 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
     /// Validates the expiration of the DPoP proof.
     /// Returns true if the time is beyond the allowed limits, false otherwise.
     /// </summary>
-    protected virtual bool IsExpired(DPoPProofValidatonContext context, DPoPProofValidatonResult result, TimeSpan clockSkew, long issuedAtTime)
+    protected virtual bool IsExpired(DPoPProofValidationContext context, DPoPProofValidationResult result, TimeSpan clockSkew, long issuedAtTime)
     {
-        var now = Clock.UtcNow.ToUnixTimeSeconds();
+        var now = TimeProvider.GetUtcNow().ToUnixTimeSeconds();
         var start = now + (int)clockSkew.TotalSeconds;
         if (start < issuedAtTime)
         {
@@ -549,5 +549,28 @@ public class DefaultDPoPProofValidator : IDPoPProofValidator
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Compares the expected URL with the htu claim value, ignoring query and fragment
+    /// components as required by RFC 9449 §4.3 step 9. Applies syntax-based and scheme-based
+    /// normalization per RFC 3986 §6.2.2 and §6.2.3 as recommended by RFC 9449 §4.3.
+    /// </summary>
+    private static bool IsHtuMatch(string expectedUrl, string htu)
+    {
+        if (!Uri.TryCreate(expectedUrl, UriKind.Absolute, out var expectedUri) ||
+            !Uri.TryCreate(htu, UriKind.Absolute, out var htuUri))
+        {
+            return false;
+        }
+
+        // Scheme and host are case-insensitive per RFC 3986 §6.2.2.1
+        // Path is case-sensitive per RFC 3986 §6.2.2.1
+        // Query and fragment are ignored per RFC 9449 §4.3 step 9
+        // Default ports are normalized per RFC 3986 §6.2.3
+        return string.Equals(expectedUri.Scheme, htuUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(expectedUri.Host, htuUri.Host, StringComparison.OrdinalIgnoreCase) &&
+               expectedUri.Port == htuUri.Port &&
+               string.Equals(expectedUri.AbsolutePath, htuUri.AbsolutePath, StringComparison.Ordinal);
     }
 }

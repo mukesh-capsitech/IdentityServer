@@ -6,19 +6,18 @@ using Duende.Bff.AccessTokenManagement;
 using Duende.Bff.Tests.TestFramework;
 using Duende.Bff.Tests.TestInfra;
 using Duende.Bff.Yarp;
-using Xunit.Abstractions;
 using ApiHost = Duende.Bff.Tests.TestInfra.ApiHost;
 
 namespace Duende.Bff.Tests.Headers;
 
-public class GeneralTests(ITestOutputHelper output) : BffTestBase(output)
+public class GeneralTests : BffTestBase
 {
     [Theory, MemberData(nameof(AllSetups))]
     public async Task local_endpoint_should_receive_standard_headers(BffSetupType setup)
     {
         Bff.OnConfigureApp += app =>
         {
-            app.Map(The.Path, c => ApiHost.ReturnApiCallDetails(c))
+            _ = app.Map(The.Path, c => ApiHost.ReturnApiCallDetails(c))
                 .RequireAuthorization();
         };
         await ConfigureBff(setup);
@@ -42,7 +41,7 @@ public class GeneralTests(ITestOutputHelper output) : BffTestBase(output)
         Bff.OnConfigureBff += bff => bff.AddRemoteApis();
         Bff.OnConfigureApp += app =>
         {
-            app.MapRemoteBffApiEndpoint(The.Path, Api.Url())
+            _ = app.MapRemoteBffApiEndpoint(The.Path, Api.Url())
                 .WithAccessToken(RequiredTokenType.None);
         };
         await ConfigureBff(setup);
@@ -66,7 +65,7 @@ public class GeneralTests(ITestOutputHelper output) : BffTestBase(output)
         Bff.OnConfigureBff += bff => bff.AddRemoteApis();
         Bff.OnConfigureApp += app =>
         {
-            app.MapRemoteBffApiEndpoint(The.Path, Api.Url())
+            _ = app.MapRemoteBffApiEndpoint(The.Path, Api.Url())
                 .WithAccessToken(RequiredTokenType.None);
         };
         await ConfigureBff(setup);
@@ -94,7 +93,7 @@ public class GeneralTests(ITestOutputHelper output) : BffTestBase(output)
         Context.LogMessages.ToString().ShouldNotContain("Already mapped Login endpoint");
 
         // And we can log in, which means the login endpoint was registered
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
     }
 
     [Theory, MemberData(nameof(AllSetups))]
@@ -104,7 +103,7 @@ public class GeneralTests(ITestOutputHelper output) : BffTestBase(output)
         await ConfigureBff(setup);
 
         // And we can log in, which means the login endpoint was registered
-        await Bff.BrowserClient.Login();
+        _ = await Bff.BrowserClient.Login();
 
         Context.LogMessages.ToString().ShouldContain("Management endpoints are automatically mapped");
     }

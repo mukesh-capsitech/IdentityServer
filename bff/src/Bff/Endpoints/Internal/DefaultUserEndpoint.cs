@@ -18,7 +18,7 @@ namespace Duende.Bff.Endpoints.Internal;
 /// <summary>
 /// Service for handling user requests
 /// </summary>
-internal class DefaultUserEndpoint(IOptions<BffOptions> options, ILogger<DefaultUserEndpoint> logger) : IUserEndpoint
+internal class DefaultUserEndpoint(IOptions<BffOptions> options, ILogger<DefaultUserEndpoint> logger, IUserEndpointClaimsEnricher? claimsEnricher = null) : IUserEndpoint
 {
     /// <summary>
     /// The options
@@ -26,7 +26,7 @@ internal class DefaultUserEndpoint(IOptions<BffOptions> options, ILogger<Default
     private readonly BffOptions _options = options.Value;
 
     /// <inheritdoc />
-    public async Task ProcessRequestAsync(HttpContext context, CT ct = default)
+    public async Task ProcessRequestAsync(HttpContext context, Ct ct = default)
     {
         logger.ProcessingUserRequest(LogLevel.Debug);
 
@@ -51,9 +51,16 @@ internal class DefaultUserEndpoint(IOptions<BffOptions> options, ILogger<Default
         }
         else
         {
-            var claims = new List<ClaimRecord>();
-            claims.AddRange(await GetUserClaimsAsync(result, ct));
-            claims.AddRange(await GetManagementClaimsAsync(context, result, ct));
+
+            IReadOnlyList<ClaimRecord> claims = [
+                .. await GetUserClaimsAsync(result, ct)
+                , .. await GetManagementClaimsAsync(context, result, ct)
+            ];
+
+            if (claimsEnricher != null)
+            {
+                claims = await claimsEnricher.EnrichClaimsAsync(result, claims, ct);
+            }
 
             var json = JsonSerializer.Serialize(claims);
 
@@ -69,7 +76,7 @@ internal class DefaultUserEndpoint(IOptions<BffOptions> options, ILogger<Default
     /// Collect user-centric claims
     /// </summary>
     /// <returns></returns>
-    private static Task<IEnumerable<ClaimRecord>> GetUserClaimsAsync(AuthenticateResult authenticateResult, CT ct = default) =>
+    private static Task<IEnumerable<ClaimRecord>> GetUserClaimsAsync(AuthenticateResult authenticateResult, Ct ct = default) =>
         Task.FromResult(authenticateResult.Principal?.Claims.Select(x => new ClaimRecord(x.Type, x.Value)) ?? Enumerable.Empty<ClaimRecord>());
 
     /// <summary>
@@ -79,7 +86,7 @@ internal class DefaultUserEndpoint(IOptions<BffOptions> options, ILogger<Default
     private Task<IEnumerable<ClaimRecord>> GetManagementClaimsAsync(
         HttpContext context,
         AuthenticateResult authenticateResult,
-        CT ct = default)
+        Ct ct = default)
     {
         var claims = new List<ClaimRecord>();
 

@@ -10,6 +10,7 @@ using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Endpoints.Results;
 using Duende.IdentityServer.Extensions;
 using Duende.IdentityServer.Hosting;
+using Duende.IdentityServer.Licensing;
 using Duende.IdentityServer.Licensing.V2;
 using Duende.IdentityServer.Logging.Models;
 using Duende.IdentityServer.ResponseHandling;
@@ -24,6 +25,7 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
     private readonly IClientSecretValidator _clientValidator;
     private readonly IPushedAuthorizationRequestValidator _parValidator;
     private readonly IPushedAuthorizationResponseGenerator _responseGenerator;
+    private readonly IdentityServerLicenseValidator _licenseValidator;
     private readonly LicenseUsageTracker _features;
     private readonly IdentityServerOptions _options;
     private readonly ILogger<PushedAuthorizationEndpoint> _logger;
@@ -32,6 +34,7 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
         IClientSecretValidator clientValidator,
         IPushedAuthorizationRequestValidator parValidator,
         IPushedAuthorizationResponseGenerator responseGenerator,
+        IdentityServerLicenseValidator licenseValidator,
         LicenseUsageTracker features,
         IdentityServerOptions options,
         ILogger<PushedAuthorizationEndpoint> logger
@@ -40,6 +43,7 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
         _clientValidator = clientValidator;
         _parValidator = parValidator;
         _responseGenerator = responseGenerator;
+        _licenseValidator = licenseValidator;
         _features = features;
         _options = options;
         _logger = logger;
@@ -51,12 +55,17 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
 
         _logger.LogDebug("Start pushed authorization request");
 
-        _features.FeatureUsed(LicenseFeature.PAR);
+        if (!_licenseValidator.ValidatePar())
+        {
+            return new StatusCodeResult(HttpStatusCode.NotFound);
+        }
+
+        _features.ParUsed();
 
         NameValueCollection values;
         if (HttpMethods.IsPost(context.Request.Method))
         {
-            var form = await context.Request.ReadFormAsync();
+            var form = await context.Request.ReadFormAsync(context.RequestAborted);
             values = form.AsNameValueCollection();
         }
         else
@@ -65,7 +74,7 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
         }
 
         // Authenticate Client
-        var client = await _clientValidator.ValidateAsync(context);
+        var client = await _clientValidator.ValidateAsync(context, context.RequestAborted);
         if (client.IsError)
         {
             return CreateErrorResult(
@@ -87,11 +96,11 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
 
             validationContext.DPoPProofToken = dpopHeader.First();
             //Note: if the client authenticated with mTLS, we need to know to properly validate the htu of the DPoP proof token
-            validationContext.ClientCertificate = await context.Connection.GetClientCertificateAsync();
+            validationContext.ClientCertificate = await context.Connection.GetClientCertificateAsync(context.RequestAborted);
         }
 
         // Perform validations specific to PAR, as well as validation of the pushed parameters
-        var parValidationResult = await _parValidator.ValidateAsync(validationContext);
+        var parValidationResult = await _parValidator.ValidateAsync(validationContext, context.RequestAborted);
         if (parValidationResult.IsError)
         {
             return CreateErrorResult(
@@ -110,7 +119,7 @@ internal class PushedAuthorizationEndpoint : IEndpointHandler
             throw new InvalidOperationException("Invalid PAR validation result: success without a validated request");
         }
 
-        var response = await _responseGenerator.CreateResponseAsync(parValidationResult.ValidatedRequest);
+        var response = await _responseGenerator.CreateResponseAsync(parValidationResult.ValidatedRequest, context.RequestAborted);
 
         switch (response)
         {

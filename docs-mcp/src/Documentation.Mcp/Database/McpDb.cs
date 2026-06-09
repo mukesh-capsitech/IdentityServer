@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Documentation.Mcp.Database;
 
@@ -21,7 +22,7 @@ internal sealed class McpDb(DbContextOptions<McpDb> options) : DbContext(options
         var stateEntity = await State.FirstOrDefaultAsync(it => it.Key == key);
         if (stateEntity == null)
         {
-            State.Add(new State
+            _ = State.Add(new State
             {
                 Id = Guid.NewGuid().ToString(),
                 Key = key,
@@ -33,7 +34,7 @@ internal sealed class McpDb(DbContextOptions<McpDb> options) : DbContext(options
             stateEntity.Value = JsonSerializer.Serialize(value);
         }
 
-        await SaveChangesAsync();
+        _ = await SaveChangesAsync();
     }
 
     public async Task<DateTimeOffset> GetLastUpdateStateAsync(string key)
@@ -46,11 +47,19 @@ internal sealed class McpDb(DbContextOptions<McpDb> options) : DbContext(options
 
     public static string? EscapeFtsQueryString(string? query)
         => !string.IsNullOrEmpty(query)
-            ? string.Join(" ", query.Split(' ').Select(q => $"\"{q.Replace("\"", "\"\"", StringComparison.OrdinalIgnoreCase)}\""))
+            ? string.Join(" ", query.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(q => $"\"{q.Replace("\"", "\"\"", StringComparison.OrdinalIgnoreCase)}\""))
             : query;
 
     public static string? EscapeFtsQueryString(string? query, string joinWith)
         => !string.IsNullOrEmpty(query)
-            ? string.Join($" {joinWith} ", query.Split(' ').Select(q => $"\"{q.Replace("\"", "\"\"", StringComparison.OrdinalIgnoreCase)}\""))
+            ? string.Join($" {joinWith} ", query.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(q => $"\"{q.Replace("\"", "\"\"", StringComparison.OrdinalIgnoreCase)}\""))
             : query;
+
+    // FTS5 stores Files as a JSON text column — convert to/from List<string>
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        _ = modelBuilder.Entity<FTSSampleProject>()
+            .Property(e => e.Files)
+            .HasConversion(new ValueConverter<List<string>, string>(
+                v => JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
+                v => JsonSerializer.Deserialize<List<string>>(v, JsonSerializerOptions.Default) ?? new List<string>()));
 }

@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Duende.IdentityModel;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -19,17 +18,15 @@ namespace Duende.AspNetCore.Authentication.JwtBearer.DPoP;
 /// </summary>
 internal class DPoPProofValidator : IDPoPProofValidator
 {
-    private const string DataProtectorPurpose = "DPoPJwtBearerEvents-DPoPProofValidation-nonce";
-
     /// <summary>
     /// Provides the options for DPoP proof validation.
     /// </summary>
     internal readonly IOptionsMonitor<DPoPOptions> OptionsMonitor;
 
     /// <summary>
-    /// Protects and unprotects nonce values.
+    /// Validates and creates DPoP nonces.
     /// </summary>
-    internal readonly IDataProtector DataProtector;
+    internal readonly IDPoPNonceValidator NonceValidator;
 
     /// <summary>
     /// Caches proof tokens to detect replay.
@@ -47,31 +44,42 @@ internal class DPoPProofValidator : IDPoPProofValidator
     internal readonly ILogger<DPoPProofValidator> Logger;
 
     /// <summary>
+    /// Validates expiration of DPoP proofs.
+    /// </summary>
+    internal readonly DPoPExpirationValidator ExpirationValidator;
+
+    /// <summary>
     /// Constructs a new instance of the <see cref="DPoPProofValidator"/>.
     /// </summary>
-    public DPoPProofValidator(IOptionsMonitor<DPoPOptions> optionsMonitor,
-        IDataProtectionProvider dataProtectionProvider, IReplayCache replayCache,
-        TimeProvider timeProvider, ILogger<DPoPProofValidator> logger)
+    public DPoPProofValidator(
+        IOptionsMonitor<DPoPOptions> optionsMonitor,
+        IDPoPNonceValidator nonceValidator,
+        IReplayCache replayCache,
+        TimeProvider timeProvider,
+        ILogger<DPoPProofValidator> logger,
+        DPoPExpirationValidator expirationValidator)
     {
         OptionsMonitor = optionsMonitor;
-        DataProtector = dataProtectionProvider.CreateProtector(DataProtectorPurpose);
+        NonceValidator = nonceValidator;
         ReplayCache = replayCache;
         TimeProvider = timeProvider;
         Logger = logger;
+        ExpirationValidator = expirationValidator;
     }
 
     /// <summary>
     /// Validates the DPoP proof.
     /// </summary>
-    public async Task<DPoPProofValidationResult> Validate(DPoPProofValidationContext context, CancellationToken cancellationToken = default)
+    public async Task<DPoPProofValidationResult> Validate(DPoPProofValidationContext context, Ct ct = default)
     {
-        Logger.LogDebug("Validating DPoP proof token");
+        using var activity = Tracing.ActivitySource.StartActivity("DPoPProofValidator.Validate");
+
         var result = new DPoPProofValidationResult();
 
         if (string.IsNullOrEmpty(context.ProofToken))
         {
             Logger.LogDebug("Missing DPoP proof value");
-            result.SetError("Missing DPoP proof value", OidcConstants.TokenErrors.InvalidRequest);
+            result.SetError("Missing DPoP proof token.", OidcConstants.TokenErrors.InvalidRequest);
             return result;
         }
 
@@ -105,10 +113,10 @@ internal class DPoPProofValidator : IDPoPProofValidator
         }
 
         // we do replay at the end, so we only add to the reply cache if everything else is ok
-        await ValidateReplay(context, result, cancellationToken);
+        await ValidateReplay(context, result, ct);
         if (result.IsError)
         {
-            Logger.LogDebug("Detected replay of DPoP proof token");
+            Logger.LogInformation("Detected replay of DPoP proof token");
         }
 
         Logger.LogDebug("Successfully validated DPoP proof token");
@@ -170,7 +178,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
         }
         catch (Exception ex)
         {
-            Logger.LogDebug("Error parsing DPoP proof token: {error}", ex.Message);
+            Logger.LogDebug("Error parsing DPoP proof token: {Error}", ex.Message);
             result.SetError("Malformed DPoP proof token.");
             return;
         }
@@ -191,7 +199,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
         }
         catch (Exception ex)
         {
-            Logger.LogDebug("Error parsing DPoP jwk value: {error}", ex.Message);
+            Logger.LogDebug("Error parsing DPoP jwk value: {Error}", ex.Message);
             result.SetError("Invalid 'jwk' value.");
             return;
         }
@@ -218,7 +226,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
 
         try
         {
-            var tvp = context.Options.ProofTokenValidationParameters;
+            var tvp = context.Options.ProofTokenValidationParameters.Clone();
             tvp.IssuerSigningKey = new JsonWebKey(result.JsonWebKey);
 
             var handler = new JsonWebTokenHandler();
@@ -226,13 +234,13 @@ internal class DPoPProofValidator : IDPoPProofValidator
         }
         catch (Exception ex)
         {
-            Logger.LogDebug("Error parsing DPoP proof token: {error}", ex.Message);
+            Logger.LogDebug("Error parsing DPoP proof token: {Error}", ex.Message);
             result.SetError("Invalid DPoP proof token.");
         }
 
         if (tokenValidationResult?.Exception != null)
         {
-            Logger.LogDebug("Error validating DPoP proof token: {error}", tokenValidationResult.Exception.Message);
+            Logger.LogDebug("Error validating DPoP proof token: {Error}", tokenValidationResult.Exception.Message);
             result.SetError("Invalid DPoP proof token.");
         }
 
@@ -329,7 +337,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
         }
     }
 
-    private bool HtuValueIsValid(string requestedUri, string? htuValue)
+    private static bool HtuValueIsValid(string requestedUri, string? htuValue)
     {
         if (string.IsNullOrEmpty(requestedUri) || string.IsNullOrEmpty(htuValue))
         {
@@ -360,35 +368,39 @@ internal class DPoPProofValidator : IDPoPProofValidator
     internal async Task ValidateReplay(
         DPoPProofValidationContext context,
         DPoPProofValidationResult result,
-        CancellationToken cancellationToken = default)
+        Ct ct = default)
     {
         var dPoPOptions = OptionsMonitor.Get(context.Scheme);
 
-        if (await ReplayCache.Exists(result.TokenIdHash!, cancellationToken))
+        if (!dPoPOptions.EnableReplayDetection)
+        {
+            return;
+        }
+
+        if (await ReplayCache.Exists(result.TokenIdHash!, ct))
         {
             result.SetError("Detected DPoP proof token replay.");
             return;
         }
 
         // get the largest skew based on how the client's freshness is validated
-        var validateIat = dPoPOptions.ValidationMode != ExpirationValidationMode.Nonce;
-        var validateNonce = dPoPOptions.ValidationMode != ExpirationValidationMode.IssuedAt;
+        var validateIat = dPoPOptions.ProofTokenExpirationMode != DPoPProofExpirationMode.Nonce;
+        var validateNonce = dPoPOptions.ProofTokenExpirationMode != DPoPProofExpirationMode.IssuedAt;
         var skew = TimeSpan.Zero;
-        if (validateIat && dPoPOptions.ClientClockSkew > skew)
+        if (validateIat && dPoPOptions.ProofTokenIssuedAtClockSkew > skew)
         {
-            skew = dPoPOptions.ClientClockSkew;
+            skew = dPoPOptions.ProofTokenIssuedAtClockSkew;
         }
-        if (validateNonce && dPoPOptions.ServerClockSkew > skew)
+        if (validateNonce && dPoPOptions.ProofTokenNonceClockSkew > skew)
         {
-            skew = dPoPOptions.ServerClockSkew;
+            skew = dPoPOptions.ProofTokenNonceClockSkew;
         }
 
         // we do x2 here because the clock might be before or after, so we're making cache duration
         // longer than the likelihood of proof token expiration, which is done before replay
         skew *= 2;
-        var cacheDuration = dPoPOptions.ProofTokenValidityDuration + skew;
-        var expiration = TimeProvider.GetUtcNow().Add(cacheDuration);
-        await ReplayCache.Add(result.TokenIdHash!, expiration, cancellationToken);
+        var cacheDuration = dPoPOptions.ProofTokenLifetime + skew;
+        await ReplayCache.Add(result.TokenIdHash!, cacheDuration, ct);
     }
 
     /// <summary>
@@ -400,7 +412,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
     {
         var dPoPOptions = OptionsMonitor.Get(context.Scheme);
 
-        var validateIat = dPoPOptions.ValidationMode != ExpirationValidationMode.Nonce;
+        var validateIat = dPoPOptions.ProofTokenExpirationMode != DPoPProofExpirationMode.Nonce;
         if (validateIat)
         {
             ValidateIat(context, result);
@@ -410,7 +422,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
             }
         }
 
-        var validateNonce = dPoPOptions.ValidationMode != ExpirationValidationMode.IssuedAt;
+        var validateNonce = dPoPOptions.ProofTokenExpirationMode != DPoPProofExpirationMode.IssuedAt;
         if (validateNonce)
         {
             ValidateNonce(context, result);
@@ -429,7 +441,7 @@ internal class DPoPProofValidator : IDPoPProofValidator
         DPoPProofValidationResult result)
     {
         // iat is required by an earlier validation, so result.IssuedAt will not be null
-        if (IsExpired(context, result, result.IssuedAt!.Value, ExpirationValidationMode.IssuedAt))
+        if (IsExpired(context, result.IssuedAt!.Value, DPoPProofExpirationMode.IssuedAt))
         {
             result.SetError("Invalid 'iat' value.");
         }
@@ -442,99 +454,40 @@ internal class DPoPProofValidator : IDPoPProofValidator
         DPoPProofValidationContext context,
         DPoPProofValidationResult result)
     {
-        if (string.IsNullOrWhiteSpace(result.Nonce))
+        var validationResult = NonceValidator.ValidateNonce(context, result.Nonce);
+
+        if (validationResult != NonceValidationResult.Valid)
         {
-            result.SetError("Missing 'nonce' value.", OidcConstants.TokenErrors.UseDPoPNonce);
-            result.ServerIssuedNonce = CreateNonce(context, result);
-            return;
-        }
-
-        var time = GetUnixTimeFromNonce(context, result);
-        if (time <= 0)
-        {
-            Logger.LogDebug("Invalid time value read from the 'nonce' value");
-
-            result.SetError("Invalid 'nonce' value.", OidcConstants.TokenErrors.UseDPoPNonce);
-            result.ServerIssuedNonce = CreateNonce(context, result);
-            return;
-        }
-
-        if (IsExpired(context, result, time, ExpirationValidationMode.Nonce))
-        {
-            Logger.LogDebug("DPoP 'nonce' expired. Issuing new value to client.");
-
-            result.SetError("Invalid 'nonce' value.", OidcConstants.TokenErrors.UseDPoPNonce);
-            result.ServerIssuedNonce = CreateNonce(context, result);
-            return;
-        }
-    }
-
-    /// <summary>
-    /// Creates a nonce value to return to the client.
-    /// </summary>
-    internal string CreateNonce(DPoPProofValidationContext context, DPoPProofValidationResult result)
-    {
-        var now = TimeProvider.GetUtcNow().ToUnixTimeSeconds();
-        return DataProtector.Protect(now.ToString());
-    }
-
-    /// <summary>
-    /// Reads the time the nonce was created.
-    /// </summary>
-    internal long GetUnixTimeFromNonce(DPoPProofValidationContext context, DPoPProofValidationResult result)
-    {
-        try
-        {
-            var value = DataProtector.Unprotect(result.Nonce!); // nonce is required by an earlier validation
-            if (long.TryParse(value, out var iat))
+            var error = validationResult switch
             {
-                return iat;
-            }
+                NonceValidationResult.Missing => "Missing 'nonce' value.",
+                NonceValidationResult.Invalid => "Invalid 'nonce' value.",
+                _ => throw new InvalidOperationException("Invalid NonceValidationResult value"),
+            };
+            result.SetError(error, OidcConstants.TokenErrors.UseDPoPNonce);
+            result.ServerIssuedNonce = NonceValidator.CreateNonce(context);
         }
-        catch (Exception ex)
-        {
-            Logger.LogDebug("Error parsing DPoP 'nonce' value: {error}", ex.ToString());
-        }
-
-        // We return 0 to indicate failure.
-        return 0;
     }
 
     /// <summary>
     /// Validates the expiration of the DPoP proof.
     /// Returns true if the time is beyond the allowed limits, false otherwise.
     /// </summary>
-    internal bool IsExpired(DPoPProofValidationContext context, DPoPProofValidationResult result, long time,
-        ExpirationValidationMode mode)
+    internal bool IsExpired(DPoPProofValidationContext context, long time, DPoPProofExpirationMode mode)
     {
+        // It is the responsibility of the caller to call this method with either ExpirationMode.IssuedAt or ExpirationMode.Nonce.
+        // Even if the configured ExpirationMode is Both, we are validating one or the other at this point, and the
+        // caller should make two calls, passing the more specific modes.
+        if (mode == DPoPProofExpirationMode.Both)
+        {
+            throw new ArgumentException("IsExpired should be called with a specific mode (IssuedAt or Nonce), not Both.", nameof(mode));
+        }
+
         var dpopOptions = OptionsMonitor.Get(context.Scheme);
-        var validityDuration = dpopOptions.ProofTokenValidityDuration;
-        var skew = mode == ExpirationValidationMode.Nonce ? dpopOptions.ServerClockSkew
-            : dpopOptions.ClientClockSkew;
+        var validityDuration = dpopOptions.ProofTokenLifetime;
+        var skew = mode == DPoPProofExpirationMode.Nonce ? dpopOptions.ProofTokenNonceClockSkew
+            : dpopOptions.ProofTokenIssuedAtClockSkew;
 
-        return IsExpired(validityDuration, skew, time);
-    }
-
-    internal bool IsExpired(TimeSpan validityDuration, TimeSpan clockSkew, long time)
-    {
-        var now = TimeProvider.GetUtcNow().ToUnixTimeSeconds();
-        var start = now + (int)clockSkew.TotalSeconds;
-        if (start < time)
-        {
-            var diff = time - now;
-            Logger.LogDebug("Expiration check failed. Creation time was too far in the future. The time being checked was {iat}, and clock is now {now}. The time difference is {diff}", time, now, diff);
-            return true;
-        }
-
-        var expiration = time + (int)validityDuration.TotalSeconds;
-        var end = now - (int)clockSkew.TotalSeconds;
-        if (expiration < end)
-        {
-            var diff = now - expiration;
-            Logger.LogDebug("Expiration check failed. Expiration has already happened. The expiration was at {exp}, and clock is now {now}. The time difference is {diff}", expiration, now, diff);
-            return true;
-        }
-
-        return false;
+        return ExpirationValidator.IsExpired(validityDuration, skew, time);
     }
 }

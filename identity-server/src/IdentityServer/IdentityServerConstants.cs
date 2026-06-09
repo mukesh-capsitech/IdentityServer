@@ -99,6 +99,7 @@ public static class IdentityServerConstants
         public const string UserInfoRequestValidation = "UserInfoRequestValidation";
         public const string DeviceCodeValidation = "DeviceCodeValidation";
         public const string BackchannelAuthenticationRequestIdValidation = "BackchannelAuthenticationRequestIdValidation";
+        public const string SamlSsoEndpoint = "SamlSsoEndpoint";
     }
 
 
@@ -218,6 +219,12 @@ public static class IdentityServerConstants
         public const string PushedAuthorization = "PushedAuthorization";
         public const string OAuthMetadata = "OAuthMetadata";
 
+        public const string SamlMetadata = "SamlMetadata";
+        public const string SamlSingleSignOnService = "Saml2 SingleSignOnService";
+        public const string SamlSingleSignOnCallback = "Saml2 SingleSignOnCallback";
+        public const string SamlSingleLogoutService = "Saml2 SingleLogoutService";
+        public const string SamlSingleLogoutCallback = "Saml2 SingleLogoutCallback";
+        public const string SamlSpLogoutCompletion = "Saml2 SpLogoutCompletion";
     }
 
     public static class ContentSecurityPolicyHashes
@@ -235,7 +242,18 @@ public static class IdentityServerConstants
         /// <summary>
         /// The hash of the inline script used on the check session endpoint.
         /// </summary>
-        public const string CheckSessionScript = "sha256-fa5rxHhZ799izGRP38+h4ud5QXNT0SFaFlh4eqDumBI=";
+        public const string CheckSessionScript = "sha256-jyguj/c+mxOUX7TJrFnIkEQlj4jinO1nejo8qnuF1jc=";
+
+        /// <summary>
+        /// The hash of the inline script used for SAML auto-post form submissions.
+        /// </summary>
+        public const string SamlAutoPostScript = "sha256-1cDf9gWlS6Mjg+iEJCbdzTerOHORw4iNiJr4endY8Ng=";
+
+        /// <summary>
+        /// The hash of the inline script used on the end session callback to signal
+        /// iframe completion via postMessage.
+        /// </summary>
+        public const string EndSessionCallbackScript = "sha256-yqj8umm7YHlcN+T4nLs7OI9mZe2oiIoV0I6YgNQZAiw=";
     }
 
     public static class ProtocolRoutePaths
@@ -265,6 +283,8 @@ public static class IdentityServerConstants
         public const string MtlsRevocation = MtlsPathPrefix + "/revocation";
         public const string MtlsIntrospection = MtlsPathPrefix + "/introspect";
         public const string MtlsDeviceAuthorization = MtlsPathPrefix + "/deviceauthorization";
+
+        public const string SamlPathPrefix = "saml";
 
         public static readonly string[] CorsPaths =
         {

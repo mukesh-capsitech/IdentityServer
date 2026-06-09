@@ -6,6 +6,7 @@ using System.Collections.Specialized;
 using Duende.IdentityModel;
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Extensions;
+using Duende.IdentityServer.Licensing;
 using Duende.IdentityServer.Licensing.V2;
 using Duende.IdentityServer.Logging.Models;
 using Duende.IdentityServer.Models;
@@ -22,6 +23,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
     private readonly IBackchannelAuthenticationUserValidator _backchannelAuthenticationUserValidator;
     private readonly IJwtRequestValidator _jwtRequestValidator;
     private readonly ICustomBackchannelAuthenticationValidator _customValidator;
+    private readonly IdentityServerLicenseValidator _licenseValidator;
     private readonly LicenseUsageTracker _licenseUsage;
     private readonly ILogger<BackchannelAuthenticationRequestValidator> _logger;
 
@@ -34,6 +36,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         IBackchannelAuthenticationUserValidator backchannelAuthenticationUserValidator,
         IJwtRequestValidator jwtRequestValidator,
         ICustomBackchannelAuthenticationValidator customValidator,
+        IdentityServerLicenseValidator licenseValidator,
         LicenseUsageTracker licenseUsage,
         ILogger<BackchannelAuthenticationRequestValidator> logger)
     {
@@ -43,11 +46,12 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         _backchannelAuthenticationUserValidator = backchannelAuthenticationUserValidator;
         _jwtRequestValidator = jwtRequestValidator;
         _customValidator = customValidator;
+        _licenseValidator = licenseValidator;
         _logger = logger;
         _licenseUsage = licenseUsage;
     }
 
-    public async Task<BackchannelAuthenticationRequestValidationResult> ValidateRequestAsync(NameValueCollection parameters, ClientSecretValidationResult clientValidationResult)
+    public async Task<BackchannelAuthenticationRequestValidationResult> ValidateRequestAsync(NameValueCollection parameters, ClientSecretValidationResult clientValidationResult, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("BackchannelAuthenticationRequestValidator.ValidateRequest");
 
@@ -71,8 +75,8 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
             return Invalid(OidcConstants.BackchannelAuthenticationRequestErrors.UnauthorizedClient, "Unauthorized client");
         }
 
-        _licenseUsage.FeatureUsed(LicenseFeature.CIBA);
-        IdentityServerLicenseValidator.Instance.ValidateCiba();
+        _licenseUsage.CibaUsed();
+        _licenseValidator.ValidateCiba();
 
         //////////////////////////////////////////////////////////
         // load request object
@@ -94,7 +98,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         //////////////////////////////////////////////////////////
         // validate request object
         //////////////////////////////////////////////////////////
-        var roValidationResult = await TryValidateRequestObjectAsync();
+        var roValidationResult = await TryValidateRequestObjectAsync(ct);
         if (!roValidationResult.Success)
         {
             return roValidationResult.ErrorResult;
@@ -138,6 +142,13 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         // check for resource indicators and valid format
         //////////////////////////////////////////////////////////
         var resourceIndicators = _validatedRequest.Raw.GetValues(OidcConstants.AuthorizeRequest.Resource);
+        if (resourceIndicators is { Length: > 0 })
+        {
+            if (!_licenseValidator.ValidateResourceIsolation())
+            {
+                resourceIndicators = [];
+            }
+        }
         if (resourceIndicators == null)
         {
             _validatedRequest.RequestedResourceIndicators = [];
@@ -165,7 +176,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
             Client = _validatedRequest.Client,
             Scopes = _validatedRequest.RequestedScopes,
             ResourceIndicators = resourceIndicators,
-        });
+        }, ct);
 
         if (!validatedResources.Succeeded)
         {
@@ -181,7 +192,6 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         }
 
         _licenseUsage.ResourceIndicatorsUsed(resourceIndicators);
-        IdentityServerLicenseValidator.Instance.ValidateResourceIndicators(resourceIndicators);
         _validatedRequest.ValidatedResources = validatedResources;
 
 
@@ -338,7 +348,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
                 return Invalid(OidcConstants.BackchannelAuthenticationRequestErrors.InvalidRequest, "Invalid id_token_hint");
             }
 
-            var idTokenHintValidationResult = await _tokenValidator.ValidateIdentityTokenAsync(idTokenHint, _validatedRequest.ClientId, false);
+            var idTokenHintValidationResult = await _tokenValidator.ValidateIdentityTokenAsync(idTokenHint, _validatedRequest.ClientId, false, ct);
             if (idTokenHintValidationResult.IsError)
             {
                 LogError("id token hint failed to validate: " + idTokenHintValidationResult.Error, idTokenHintValidationResult.ErrorDescription);
@@ -391,7 +401,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
             IdTokenHintClaims = _validatedRequest.IdTokenHintClaims,
             UserCode = _validatedRequest.UserCode,
             BindingMessage = _validatedRequest.BindingMessage
-        });
+        }, ct);
 
         if (userResult.IsError)
         {
@@ -440,7 +450,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         var result = new BackchannelAuthenticationRequestValidationResult(_validatedRequest);
 
         var customValidationContext = new CustomBackchannelAuthenticationRequestValidationContext(result);
-        await _customValidator.ValidateAsync(customValidationContext);
+        await _customValidator.ValidateAsync(customValidationContext, ct);
         if (customValidationContext.ValidationResult.IsError)
         {
             LogError("Custom validation of backchannel authorize request failed");
@@ -451,7 +461,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
         return result;
     }
 
-    private async Task<(bool Success, BackchannelAuthenticationRequestValidationResult ErrorResult)> TryValidateRequestObjectAsync()
+    private async Task<(bool Success, BackchannelAuthenticationRequestValidationResult ErrorResult)> TryValidateRequestObjectAsync(Ct ct)
     {
         //////////////////////////////////////////////////////////
         // validate request object
@@ -465,7 +475,7 @@ internal class BackchannelAuthenticationRequestValidator : IBackchannelAuthentic
                 JwtTokenString = _validatedRequest.RequestObject,
                 StrictJarValidation = false,
                 IncludeJti = true
-            });
+            }, ct);
             if (jwtRequestValidationResult.IsError)
             {
                 LogError("request JWT validation failure", jwtRequestValidationResult.Error);

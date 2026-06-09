@@ -48,13 +48,13 @@ public class AuthorizeHttpWriter : IHttpResponseWriter<AuthorizeResult>
         IPushedAuthorizationService pushedAuthorizationService,
         IMessageStore<ErrorMessage> errorMessageStore,
         IServerUrls urls,
-        IClock clock)
+        TimeProvider timeProvider)
     {
         _options = options;
         _userSession = userSession;
         _errorMessageStore = errorMessageStore;
         _urls = urls;
-        _clock = clock;
+        _timeProvider = timeProvider;
         _pushedAuthorizationService = pushedAuthorizationService;
     }
 
@@ -63,12 +63,12 @@ public class AuthorizeHttpWriter : IHttpResponseWriter<AuthorizeResult>
     private readonly IPushedAuthorizationService _pushedAuthorizationService;
     private readonly IMessageStore<ErrorMessage> _errorMessageStore;
     private readonly IServerUrls _urls;
-    private readonly IClock _clock;
+    private readonly TimeProvider _timeProvider;
 
     /// <inheritdoc />
     public async Task WriteHttpResponse(AuthorizeResult result, HttpContext context)
     {
-        await ConsumePushedAuthorizationRequest(result);
+        await ConsumePushedAuthorizationRequest(result, context.RequestAborted);
 
         if (result.Response.IsError)
         {
@@ -80,12 +80,12 @@ public class AuthorizeHttpWriter : IHttpResponseWriter<AuthorizeResult>
         }
     }
 
-    private async Task ConsumePushedAuthorizationRequest(AuthorizeResult result)
+    private async Task ConsumePushedAuthorizationRequest(AuthorizeResult result, Ct ct)
     {
         var referenceValue = result.Response?.Request?.PushedAuthorizationReferenceValue;
         if (referenceValue.IsPresent())
         {
-            await _pushedAuthorizationService.ConsumeAsync(referenceValue);
+            await _pushedAuthorizationService.ConsumeAsync(referenceValue, ct);
         }
     }
 
@@ -119,7 +119,7 @@ public class AuthorizeHttpWriter : IHttpResponseWriter<AuthorizeResult>
         {
             // success response -- track client authorization for sign-out
             //_logger.LogDebug("Adding client {0} to client list cookie for subject {1}", request.ClientId, request.Subject.GetSubjectId());
-            await _userSession.AddClientIdAsync(response.Request.ClientId);
+            await _userSession.AddClientIdAsync(response.Request.ClientId, context.RequestAborted);
         }
 
         await RenderAuthorizeResponseAsync(response, context);
@@ -131,7 +131,8 @@ public class AuthorizeHttpWriter : IHttpResponseWriter<AuthorizeResult>
             response.Request.ResponseMode == OidcConstants.ResponseModes.Fragment)
         {
             context.Response.SetNoCache();
-            context.Response.Redirect(BuildRedirectUri(response));
+            context.Response.StatusCode = StatusCodes.Status303SeeOther;
+            context.Response.Headers.Location = BuildRedirectUri(response);
         }
         else if (response.Request.ResponseMode == OidcConstants.ResponseModes.FormPost)
         {
@@ -220,18 +221,19 @@ public class AuthorizeHttpWriter : IHttpResponseWriter<AuthorizeResult>
         var uiLocalesService = context.RequestServices.GetService<IUiLocalesService>();
         if (uiLocalesService != null)
         {
-            await uiLocalesService.StoreUiLocalesForRedirectAsync(response.Request?.UiLocales);
+            await uiLocalesService.StoreUiLocalesForRedirectAsync(response.Request?.UiLocales, context.RequestAborted);
         }
 
         var errorModel = await CreateErrorMessage(response, context);
 
-        var message = new Message<ErrorMessage>(errorModel, _clock.UtcNow.UtcDateTime);
-        var id = await _errorMessageStore.WriteAsync(message);
+        var message = new Message<ErrorMessage>(errorModel, _timeProvider.GetUtcNow().UtcDateTime);
+        var id = await _errorMessageStore.WriteAsync(message, context.RequestAborted);
 
         var errorUrl = _options.UserInteraction.ErrorUrl;
 
         var url = errorUrl.AddQueryString(_options.UserInteraction.ErrorIdParameter, id);
-        context.Response.Redirect(_urls.GetAbsoluteUrl(url));
+        context.Response.StatusCode = StatusCodes.Status303SeeOther;
+        context.Response.Headers.Location = _urls.GetAbsoluteUrl(url);
     }
 
     protected virtual Task<ErrorMessage> CreateErrorMessage(AuthorizeResponse response, HttpContext context)

@@ -3,6 +3,7 @@
 
 
 using System.Security.Claims;
+using Duende.IdentityServer.Saml.Models;
 using Duende.IdentityServer.Services;
 using Microsoft.AspNetCore.Authentication;
 
@@ -11,6 +12,7 @@ namespace UnitTests.Common;
 public class MockUserSession : IUserSession
 {
     public List<string> Clients = new List<string>();
+    public List<SamlSpSessionData> SamlSessions = new List<SamlSpSessionData>();
 
     public bool EnsureSessionIdCookieWasCalled { get; set; }
     public bool RemoveSessionIdCookieWasCalled { get; set; }
@@ -21,7 +23,7 @@ public class MockUserSession : IUserSession
     public AuthenticationProperties Properties { get; set; }
 
 
-    public Task<string> CreateSessionIdAsync(ClaimsPrincipal principal, AuthenticationProperties properties)
+    public Task<string> CreateSessionIdAsync(ClaimsPrincipal principal, AuthenticationProperties properties, Ct _)
     {
         CreateSessionIdWasCalled = true;
         User = principal;
@@ -29,27 +31,42 @@ public class MockUserSession : IUserSession
         return Task.FromResult(SessionId);
     }
 
-    public Task<ClaimsPrincipal> GetUserAsync() => Task.FromResult(User);
+    public Task<ClaimsPrincipal> GetUserAsync(Ct _) => Task.FromResult(User);
 
-    Task<string> IUserSession.GetSessionIdAsync() => Task.FromResult(SessionId);
+    Task<string> IUserSession.GetSessionIdAsync(Ct _) => Task.FromResult(SessionId);
 
-    public Task EnsureSessionIdCookieAsync()
+    public Task EnsureSessionIdCookieAsync(Ct _)
     {
         EnsureSessionIdCookieWasCalled = true;
         return Task.CompletedTask;
     }
 
-    public Task RemoveSessionIdCookieAsync()
+    public Task RemoveSessionIdCookieAsync(Ct _)
     {
         RemoveSessionIdCookieWasCalled = true;
         return Task.CompletedTask;
     }
 
-    public Task<IEnumerable<string>> GetClientListAsync() => Task.FromResult<IEnumerable<string>>(Clients);
+    public Task<IReadOnlyCollection<string>> GetClientListAsync(Ct _) => Task.FromResult<IReadOnlyCollection<string>>(Clients);
 
-    public Task AddClientIdAsync(string clientId)
+    public Task AddClientIdAsync(string clientId, Ct _)
     {
         Clients.Add(clientId);
+        return Task.CompletedTask;
+    }
+
+    public Task AddSamlSessionAsync(SamlSpSessionData session, Ct _)
+    {
+        SamlSessions.RemoveAll(s => s.EntityId == session.EntityId);
+        SamlSessions.Add(session);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyCollection<SamlSpSessionData>> GetSamlSessionListAsync(Ct _) => Task.FromResult<IReadOnlyCollection<SamlSpSessionData>>(SamlSessions);
+
+    public Task RemoveSamlSessionAsync(string entityId, Ct _)
+    {
+        SamlSessions.RemoveAll(s => s.EntityId == entityId);
         return Task.CompletedTask;
     }
 }

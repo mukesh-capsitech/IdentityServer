@@ -6,16 +6,15 @@ using Duende.Xunit.Playwright.Retries;
 using Hosts.ServiceDefaults;
 using Hosts.Tests.PageModels;
 using Hosts.Tests.TestInfra;
-using Xunit.Abstractions;
 
 namespace Hosts.Tests;
 
-public class BffBlazorWebAssemblyTests(ITestOutputHelper output, BffHostTestFixture fixture)
-    : BffPlaywrightTestBase(output, fixture)
+public class BffBlazorWebAssemblyTests(BffHostTestFixture fixture)
+    : BffPlaywrightTestBase(fixture)
 {
     public async Task<WebAssemblyPageModel> GoToHome()
     {
-        await Page.GotoAsync(Fixture.GetUrlTo(AppHostServices.BffBlazorWebassembly).ToString(), Defaults.PageGotoOptions);
+        _ = await Page.GotoAsync(Fixture.GetUrlTo(AppHostServices.BffBlazorWebassembly).ToString(), Defaults.PageGotoOptions);
         return new WebAssemblyPageModel()
         {
             Page = Page
@@ -32,7 +31,7 @@ public class BffBlazorWebAssemblyTests(ITestOutputHelper output, BffHostTestFixt
 
         await homePage.VerifyNotLoggedIn();
 
-        await homePage.Login();
+        _ = await homePage.Login();
 
         await homePage.VerifyLoggedIn();
 
@@ -40,7 +39,7 @@ public class BffBlazorWebAssemblyTests(ITestOutputHelper output, BffHostTestFixt
 
         await weatherPage.VerifyWeatherListIsShown();
 
-        await homePage.LogOut();
+        _ = await homePage.LogOut();
     }
 
     private async Task Warmup()

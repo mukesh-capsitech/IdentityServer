@@ -34,9 +34,9 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
     protected readonly IProfileService Profile;
 
     /// <summary>
-    /// The clock
+    /// The time provider
     /// </summary>
-    protected readonly IClock Clock;
+    protected readonly TimeProvider TimeProvider;
 
     /// <summary>
     /// The options
@@ -47,19 +47,19 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
     /// Initializes a new instance of the <see cref="AuthorizeInteractionResponseGenerator"/> class.
     /// </summary>
     /// <param name="options"></param>
-    /// <param name="clock">The clock.</param>
+    /// <param name="timeProvider">The time provider.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="consent">The consent.</param>
     /// <param name="profile">The profile.</param>
     public AuthorizeInteractionResponseGenerator(
         IdentityServerOptions options,
-        IClock clock,
+        TimeProvider timeProvider,
         ILogger<AuthorizeInteractionResponseGenerator> logger,
         IConsentService consent,
         IProfileService profile)
     {
         Options = options;
-        Clock = clock;
+        TimeProvider = timeProvider;
         Logger = logger;
         Consent = consent;
         Profile = profile;
@@ -70,8 +70,9 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
     /// </summary>
     /// <param name="request">The request.</param>
     /// <param name="consent">The consent.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    public virtual async Task<InteractionResponse> ProcessInteractionAsync(ValidatedAuthorizeRequest request, ConsentResponse consent = null)
+    public virtual async Task<InteractionResponse> ProcessInteractionAsync(ValidatedAuthorizeRequest request, ConsentResponse consent, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("AuthorizeInteractionResponseGenerator.ProcessInteraction");
         activity?.SetTag(Tracing.Properties.ClientId, request.Client.ClientId);
@@ -86,12 +87,12 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
 
             var error = consent.Error switch
             {
-                AuthorizationError.AccountSelectionRequired => OidcConstants.AuthorizeErrors.AccountSelectionRequired,
-                AuthorizationError.ConsentRequired => OidcConstants.AuthorizeErrors.ConsentRequired,
-                AuthorizationError.InteractionRequired => OidcConstants.AuthorizeErrors.InteractionRequired,
-                AuthorizationError.LoginRequired => OidcConstants.AuthorizeErrors.LoginRequired,
-                AuthorizationError.TemporarilyUnavailable => OidcConstants.AuthorizeErrors.TemporarilyUnavailable,
-                AuthorizationError.UnmetAuthenticationRequirements => OidcConstants.AuthorizeErrors.UnmetAuthenticationRequirements,
+                InteractionError.AccountSelectionRequired => OidcConstants.AuthorizeErrors.AccountSelectionRequired,
+                InteractionError.ConsentRequired => OidcConstants.AuthorizeErrors.ConsentRequired,
+                InteractionError.InteractionRequired => OidcConstants.AuthorizeErrors.InteractionRequired,
+                InteractionError.LoginRequired => OidcConstants.AuthorizeErrors.LoginRequired,
+                InteractionError.TemporarilyUnavailable => OidcConstants.AuthorizeErrors.TemporarilyUnavailable,
+                InteractionError.UnmetAuthenticationRequirements => OidcConstants.AuthorizeErrors.UnmetAuthenticationRequirements,
                 _ => OidcConstants.AuthorizeErrors.AccessDenied
             };
 
@@ -103,15 +104,15 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
         }
 
         // see if create account was requested
-        var result = await ProcessCreateAccountAsync(request);
+        var result = await ProcessCreateAccountAsync(request, ct);
         if (result.ResponseType == InteractionResponseType.None)
         {
             // see if the user needs to login
-            result = await ProcessLoginAsync(request);
+            result = await ProcessLoginAsync(request, ct);
             if (result.ResponseType == InteractionResponseType.None)
             {
                 // see if the user needs to consent
-                result = await ProcessConsentAsync(request, consent);
+                result = await ProcessConsentAsync(request, consent, ct);
             }
         }
 
@@ -134,8 +135,9 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
     /// Processes the create account logic.
     /// </summary>
     /// <param name="request">The request.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    protected internal virtual Task<InteractionResponse> ProcessCreateAccountAsync(ValidatedAuthorizeRequest request)
+    protected internal virtual Task<InteractionResponse> ProcessCreateAccountAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         InteractionResponse result;
 
@@ -161,8 +163,9 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
     /// Processes the login logic.
     /// </summary>
     /// <param name="request">The request.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
-    protected internal virtual async Task<InteractionResponse> ProcessLoginAsync(ValidatedAuthorizeRequest request)
+    protected internal virtual async Task<InteractionResponse> ProcessLoginAsync(ValidatedAuthorizeRequest request, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("AuthorizeInteractionResponseGenerator.ProcessLogin");
 
@@ -205,7 +208,7 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
         if (isAuthenticated)
         {
             var isActiveCtx = new IsActiveContext(request.Subject, request.Client, IdentityServerConstants.ProfileIsActiveCallers.AuthorizeEndpoint);
-            await Profile.IsActiveAsync(isActiveCtx);
+            await Profile.IsActiveAsync(isActiveCtx, ct);
 
             isActive = isActiveCtx.IsActive;
         }
@@ -257,7 +260,7 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
         if (request.MaxAge.HasValue)
         {
             var authTime = request.Subject.GetAuthenticationTime();
-            if (Clock.UtcNow.UtcDateTime > authTime.AddSeconds(request.MaxAge.Value))
+            if (TimeProvider.GetUtcNow().UtcDateTime > authTime.AddSeconds(request.MaxAge.Value))
             {
                 Logger.LogInformation("Showing login: Requested MaxAge exceeded.");
 
@@ -287,7 +290,7 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
         if (request.Client.UserSsoLifetime.HasValue)
         {
             var authTimeEpoch = request.Subject.GetAuthenticationTimeEpoch();
-            var nowEpoch = Clock.UtcNow.ToUnixTimeSeconds();
+            var nowEpoch = TimeProvider.GetUtcNow().ToUnixTimeSeconds();
 
             var diff = nowEpoch - authTimeEpoch;
             if (diff > request.Client.UserSsoLifetime.Value)
@@ -305,10 +308,11 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
     /// </summary>
     /// <param name="request">The request.</param>
     /// <param name="consent">The consent.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns></returns>
     /// <exception cref="ArgumentNullException"></exception>
     /// <exception cref="ArgumentException">Invalid PromptMode</exception>
-    protected internal virtual async Task<InteractionResponse> ProcessConsentAsync(ValidatedAuthorizeRequest request, ConsentResponse consent = null)
+    protected internal virtual async Task<InteractionResponse> ProcessConsentAsync(ValidatedAuthorizeRequest request, ConsentResponse consent, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("AuthorizeInteractionResponseGenerator.ProcessConsent");
 
@@ -322,7 +326,7 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
             throw new ArgumentException("Invalid PromptMode");
         }
 
-        var consentRequired = await Consent.RequiresConsentAsync(request.Subject, request.Client, request.ValidatedResources.ParsedScopes);
+        var consentRequired = await Consent.RequiresConsentAsync(request.Subject, request.Client, request.ValidatedResources.ParsedScopes, ct);
 
         if (consentRequired && request.PromptModes.Contains(OidcConstants.PromptModes.None))
         {
@@ -359,12 +363,12 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
 
                     var error = consent.Error switch
                     {
-                        AuthorizationError.AccountSelectionRequired => OidcConstants.AuthorizeErrors.AccountSelectionRequired,
-                        AuthorizationError.ConsentRequired => OidcConstants.AuthorizeErrors.ConsentRequired,
-                        AuthorizationError.InteractionRequired => OidcConstants.AuthorizeErrors.InteractionRequired,
-                        AuthorizationError.LoginRequired => OidcConstants.AuthorizeErrors.LoginRequired,
-                        AuthorizationError.TemporarilyUnavailable => OidcConstants.AuthorizeErrors.TemporarilyUnavailable,
-                        AuthorizationError.UnmetAuthenticationRequirements => OidcConstants.AuthorizeErrors.UnmetAuthenticationRequirements,
+                        InteractionError.AccountSelectionRequired => OidcConstants.AuthorizeErrors.AccountSelectionRequired,
+                        InteractionError.ConsentRequired => OidcConstants.AuthorizeErrors.ConsentRequired,
+                        InteractionError.InteractionRequired => OidcConstants.AuthorizeErrors.InteractionRequired,
+                        InteractionError.LoginRequired => OidcConstants.AuthorizeErrors.LoginRequired,
+                        InteractionError.TemporarilyUnavailable => OidcConstants.AuthorizeErrors.TemporarilyUnavailable,
+                        InteractionError.UnmetAuthenticationRequirements => OidcConstants.AuthorizeErrors.UnmetAuthenticationRequirements,
                         _ => OidcConstants.AuthorizeErrors.AccessDenied
                     };
 
@@ -399,7 +403,7 @@ public class AuthorizeInteractionResponseGenerator : IAuthorizeInteractionRespon
                                 Logger.LogDebug("User indicated to remember consent for scopes: {scopes}", request.ValidatedResources.RawScopeValues);
                             }
 
-                            await Consent.UpdateConsentAsync(request.Subject, request.Client, parsedScopes);
+                            await Consent.UpdateConsentAsync(request.Subject, request.Client, parsedScopes, ct);
                         }
                     }
                 }

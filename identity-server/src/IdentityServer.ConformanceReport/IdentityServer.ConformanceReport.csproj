@@ -1,0 +1,20 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <PackageId>Duende.IdentityServer.ConformanceReport</PackageId>
+    <AssemblyName>Duende.IdentityServer.ConformanceReport</AssemblyName>
+    <RootNamespace>Duende.IdentityServer.ConformanceReport</RootNamespace>
+    <Description>IdentityServer adapter for Duende ConformanceReport assessment</Description>
+    <PackageReadmePath>README.md</PackageReadmePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Duende.ConformanceReport" /> 
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../IdentityServer/IdentityServer.csproj" />
+  </ItemGroup>
+
+</Project>

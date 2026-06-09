@@ -36,20 +36,20 @@ internal class EndSessionHttpWriter : IHttpResponseWriter<EndSessionResult>
 {
     public EndSessionHttpWriter(
         IdentityServerOptions options,
-        IClock clock,
+        TimeProvider timeProvider,
         IServerUrls urls,
         IMessageStore<LogoutMessage> logoutMessageStore,
         IUiLocalesService localesService)
     {
         _options = options;
-        _clock = clock;
+        _timeProvider = timeProvider;
         _urls = urls;
         _logoutMessageStore = logoutMessageStore;
         _localesService = localesService;
     }
 
     private IdentityServerOptions _options;
-    private IClock _clock;
+    private TimeProvider _timeProvider;
     private IServerUrls _urls;
     private IMessageStore<LogoutMessage> _logoutMessageStore;
     private readonly IUiLocalesService _localesService;
@@ -65,8 +65,8 @@ internal class EndSessionHttpWriter : IHttpResponseWriter<EndSessionResult>
             var logoutMessage = new LogoutMessage(validatedRequest);
             if (logoutMessage.ContainsPayload)
             {
-                var msg = new Message<LogoutMessage>(logoutMessage, _clock.UtcNow.UtcDateTime);
-                id = await _logoutMessageStore.WriteAsync(msg);
+                var msg = new Message<LogoutMessage>(logoutMessage, _timeProvider.GetUtcNow().UtcDateTime);
+                id = await _logoutMessageStore.WriteAsync(msg, context.RequestAborted);
             }
         }
 
@@ -75,7 +75,7 @@ internal class EndSessionHttpWriter : IHttpResponseWriter<EndSessionResult>
         if (redirect.IsLocalUrl())
         {
             redirect = _urls.GetIdentityServerRelativeUrl(redirect);
-            await _localesService.StoreUiLocalesForRedirectAsync(result.Result.ValidatedRequest?.UiLocales);
+            await _localesService.StoreUiLocalesForRedirectAsync(result.Result.ValidatedRequest?.UiLocales, context.RequestAborted);
         }
 
         if (id != null)
@@ -83,6 +83,7 @@ internal class EndSessionHttpWriter : IHttpResponseWriter<EndSessionResult>
             redirect = redirect.AddQueryString(_options.UserInteraction.LogoutIdParameter, id);
         }
 
-        context.Response.Redirect(redirect);
+        context.Response.StatusCode = StatusCodes.Status303SeeOther;
+        context.Response.Headers.Location = redirect;
     }
 }

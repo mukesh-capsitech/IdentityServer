@@ -6,7 +6,6 @@ using Duende.Bff.DynamicFrontends;
 using Duende.Bff.Tests.TestInfra;
 using Duende.Bff.Yarp;
 using Microsoft.Extensions.Options;
-using Xunit.Abstractions;
 
 namespace Duende.Bff.Tests.Configuration;
 
@@ -32,8 +31,8 @@ public class OptionsMonitorExplorationTests
 
         // Important: I'm binding two classes to the same IConfiguration instance
         // The different classes are mapped to the same data.
-        builder.Services.Configure<MyConfig>(builder.Configuration);
-        builder.Services.Configure<MyConfig2>(builder.Configuration);
+        _ = builder.Services.Configure<MyConfig>(builder.Configuration);
+        _ = builder.Services.Configure<MyConfig2>(builder.Configuration);
 
         using var host = builder.Build();
 
@@ -44,7 +43,7 @@ public class OptionsMonitorExplorationTests
         // Count for each data what the number of items is when the first monitor changes.
         var countMyConfig1 = 0;
         var countMyConfig2 = 0;
-        monitor1.OnChange(c =>
+        _ = monitor1.OnChange(c =>
         {
             countMyConfig1 = c.Items.Count;
             countMyConfig2 = monitor2.CurrentValue.Items.Count;
@@ -53,7 +52,7 @@ public class OptionsMonitorExplorationTests
         // Now we load a single data item and trigger a (single) reload.
         provider.LoadDataWithOneItem();
         provider.Reload();
-        Task.Delay(200);
+        _ = Task.Delay(200);
 
         // After first reload both monitors have 1 item.
         countMyConfig1.ShouldBe(1);
@@ -62,7 +61,7 @@ public class OptionsMonitorExplorationTests
         // Now reload the configuration, but with two items
         provider.LoadDataWithSecondItem();
         provider.Reload();
-        Task.Delay(200);
+        _ = Task.Delay(200);
 
         // The first config is updated (as expected)
         countMyConfig1.ShouldBe(2);
@@ -76,7 +75,7 @@ public class OptionsMonitorExplorationTests
         // A second reload now causes both providers to be reloaded.
         customConfigurationSource.Provider.Reload();
 
-        Task.Delay(200);
+        _ = Task.Delay(200);
 
         // and now the options monitors for BOTH are updated.
         countMyConfig1.ShouldBe(2);
@@ -133,9 +132,9 @@ public class OptionsMonitorExplorationTests
 
 }
 
-public class ConfigBindingTests(ITestOutputHelper output) : BffTestBase(output)
+public class ConfigBindingTests : BffTestBase
 {
-    private readonly ITestOutputHelper _output = output;
+    private readonly ITestOutputHelper _output = TestContext.Current.TestOutputHelper!;
 
 
     /// <summary>
@@ -159,7 +158,7 @@ public class ConfigBindingTests(ITestOutputHelper output) : BffTestBase(output)
     public async Task Can_load_remote_apis_at_runtime_from_multiple_config_sources()
     {
         var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(folder);
+        _ = Directory.CreateDirectory(folder);
 
 
 
@@ -215,9 +214,9 @@ public class ConfigBindingTests(ITestOutputHelper output) : BffTestBase(output)
 
         Bff.OnConfigureBff += bff =>
         {
-            bff.LoadConfiguration(config);
+            _ = bff.LoadConfiguration(config);
 
-            bff.AddRemoteApis();
+            _ = bff.AddRemoteApis();
 
         };
 
@@ -313,7 +312,7 @@ public class MergedJsonConfigurationProvider : ConfigurationProvider, IDisposabl
                 }
                 catch (Exception ex)
                 {
-                    _testOutputHelper.WriteLine($"[Warning] Could not read or parse config file '{Path.GetFileName(file)}'. Skipping. Error: {ex.Message}");
+                    TryWriteLine($"[Warning] Could not read or parse config file '{Path.GetFileName(file)}'. Skipping. Error: {ex.Message}");
                 }
             }
 
@@ -323,13 +322,26 @@ public class MergedJsonConfigurationProvider : ConfigurationProvider, IDisposabl
         }
         catch (Exception ex)
         {
-            _testOutputHelper.WriteLine($"[Error] Could not load merged configuration. Error: {ex.Message}");
+            TryWriteLine($"[Error] Could not load merged configuration. Error: {ex.Message}");
             Data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         }
 
         if (reload)
         {
             OnReload();
+        }
+    }
+
+    private void TryWriteLine(string message)
+    {
+        try
+        {
+            _testOutputHelper.WriteLine(message);
+        }
+        catch (InvalidOperationException)
+        {
+            // FileSystemWatcher callbacks can fire after the test has completed,
+            // at which point xUnit's TestOutputHelper throws because there is no active test.
         }
     }
 

@@ -132,5 +132,38 @@ public class EndpointOptionsExtensionsTests
         actual.ShouldBe(expectedIsEndpointEnabled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IsEndpointEnabledShouldReturnExpectedForSamlMetadataEndpoint(bool expectedIsEndpointEnabled)
+    {
+        _options.EnableSamlMetadataEndpoint = expectedIsEndpointEnabled;
+        var actual = _options.IsEndpointEnabled(CreateTestEndpoint(IdentityServerConstants.EndpointNames.SamlMetadata));
+
+        actual.ShouldBe(expectedIsEndpointEnabled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IsEndpointEnabledShouldReturnExpectedForSamlSingleSignOnServiceEndpoint(bool expectedIsEndpointEnabled)
+    {
+        _options.EnableSamlSigninEndpoint = expectedIsEndpointEnabled;
+        var actual = _options.IsEndpointEnabled(CreateTestEndpoint(IdentityServerConstants.EndpointNames.SamlSingleSignOnService));
+
+        actual.ShouldBe(expectedIsEndpointEnabled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IsEndpointEnabledShouldReturnExpectedForSamlSingleSignOnCallbackEndpoint(bool expectedIsEndpointEnabled)
+    {
+        _options.EnableSamlSigninCallbackEndpoint = expectedIsEndpointEnabled;
+        var actual = _options.IsEndpointEnabled(CreateTestEndpoint(IdentityServerConstants.EndpointNames.SamlSingleSignOnCallback));
+
+        actual.ShouldBe(expectedIsEndpointEnabled);
+    }
+
     private Endpoint CreateTestEndpoint(string name) => new Endpoint(name, "", null);
 }

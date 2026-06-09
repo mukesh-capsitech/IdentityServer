@@ -24,7 +24,7 @@ internal static class HttpContextExtensions
         };
         context.Response.StatusCode = problem.Status.Value;
         context.Response.ContentType = "application/problem+json";
-        context.Response.WriteAsJsonAsync(problem);
+        _ = context.Response.WriteAsJsonAsync(problem);
 
     }
 
@@ -51,7 +51,7 @@ internal static class HttpContextExtensions
         this HttpContext context,
         RequiredTokenType requiredTokenType,
         BffUserAccessTokenParameters? userAccessTokenParameters = null,
-        CT ct = default)
+        Ct ct = default)
     {
         if (requiredTokenType == RequiredTokenType.None)
         {
@@ -95,7 +95,7 @@ internal static class HttpContextExtensions
 
                     return new DPoPTokenResult()
                     {
-                        AccessToken = AccessToken.Parse(userToken.ToString()),
+                        AccessToken = AccessToken.Parse(userToken.AccessToken.ToString()),
                         DPoPJsonWebKey = DPoPProofKey.Parse(userToken.DPoPJsonWebKey!.ToString()!)
                     };
                 }
@@ -156,7 +156,7 @@ internal static class HttpContextExtensions
 
             return new DPoPTokenResult()
             {
-                AccessToken = AccessToken.Parse(clientToken.ToString()),
+                AccessToken = AccessToken.Parse(clientToken.AccessToken.ToString()),
                 DPoPJsonWebKey = DPoPProofKey.Parse(clientToken.DPoPJsonWebKey!.ToString()!)
             };
 

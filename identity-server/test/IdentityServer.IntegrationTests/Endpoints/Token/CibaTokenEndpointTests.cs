@@ -11,12 +11,14 @@ using Duende.IdentityServer.Services;
 using Duende.IdentityServer.Test;
 using Duende.IdentityServer.Validation;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Duende.IdentityServer.IntegrationTests.Endpoints.Token;
 
 public class CibaTokenEndpointTests
 {
     private const string Category = "CIBA Token endpoint";
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
 
     private IdentityServerPipeline _mockPipeline = new IdentityServerPipeline();
     private MockCibaUserValidator _mockCibaUserValidator = new MockCibaUserValidator();
@@ -144,7 +146,7 @@ public class CibaTokenEndpointTests
 
         // user auth/consent
         var cibaService = _mockPipeline.Resolve<IBackchannelAuthenticationInteractionService>();
-        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId);
+        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId, _ct);
         await cibaService.CompleteLoginRequestAsync(new CompleteBackchannelLoginRequest(_mockCibaUserNotificationService.LoginRequest.InternalId)
         {
             ScopesValuesConsented = request.ValidatedResources.RawScopeValues,
@@ -154,7 +156,7 @@ public class CibaTokenEndpointTests
                 IdentityProvider = IdentityServerConstants.LocalIdentityProvider,
             }
                 .CreatePrincipal()
-        });
+        }, _ct);
 
 
         // token request
@@ -251,7 +253,7 @@ public class CibaTokenEndpointTests
 
         // user auth/consent
         var cibaService = _mockPipeline.Resolve<IBackchannelAuthenticationInteractionService>();
-        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId);
+        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId, _ct);
         await cibaService.CompleteLoginRequestAsync(new CompleteBackchannelLoginRequest(_mockCibaUserNotificationService.LoginRequest.InternalId)
         {
             ScopesValuesConsented = request.ValidatedResources.RawScopeValues,
@@ -261,7 +263,7 @@ public class CibaTokenEndpointTests
                 IdentityProvider = IdentityServerConstants.LocalIdentityProvider,
             }
                 .CreatePrincipal()
-        });
+        }, _ct);
 
 
         // token request
@@ -314,7 +316,7 @@ public class CibaTokenEndpointTests
 
         // user auth/consent
         var cibaService = _mockPipeline.Resolve<IBackchannelAuthenticationInteractionService>();
-        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId);
+        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId, _ct);
         await cibaService.CompleteLoginRequestAsync(new CompleteBackchannelLoginRequest(_mockCibaUserNotificationService.LoginRequest.InternalId)
         {
             ScopesValuesConsented = request.ValidatedResources.RawScopeValues,
@@ -324,7 +326,7 @@ public class CibaTokenEndpointTests
                 IdentityProvider = IdentityServerConstants.LocalIdentityProvider,
             }
                 .CreatePrincipal()
-        });
+        }, _ct);
 
 
         // token request
@@ -377,7 +379,7 @@ public class CibaTokenEndpointTests
 
         // user auth/consent
         var cibaService = _mockPipeline.Resolve<IBackchannelAuthenticationInteractionService>();
-        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId);
+        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId, _ct);
         await cibaService.CompleteLoginRequestAsync(new CompleteBackchannelLoginRequest(_mockCibaUserNotificationService.LoginRequest.InternalId)
         {
             //ScopesValuesConsented = request.ValidatedResources.RawScopeValues, // none to deny
@@ -387,7 +389,7 @@ public class CibaTokenEndpointTests
                 IdentityProvider = IdentityServerConstants.LocalIdentityProvider,
             }
                 .CreatePrincipal()
-        });
+        }, _ct);
 
 
         // token request
@@ -440,7 +442,7 @@ public class CibaTokenEndpointTests
 
         // user auth/consent
         var cibaService = _mockPipeline.Resolve<IBackchannelAuthenticationInteractionService>();
-        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId);
+        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId, _ct);
         await cibaService.CompleteLoginRequestAsync(new CompleteBackchannelLoginRequest(_mockCibaUserNotificationService.LoginRequest.InternalId)
         {
             ScopesValuesConsented = request.ValidatedResources.RawScopeValues,
@@ -450,7 +452,7 @@ public class CibaTokenEndpointTests
                 IdentityProvider = IdentityServerConstants.LocalIdentityProvider,
             }
                 .CreatePrincipal()
-        });
+        }, _ct);
 
 
         // token request
@@ -484,8 +486,8 @@ public class CibaTokenEndpointTests
     [Trait("Category", Category)]
     public async Task expired_request_should_return_error()
     {
-        var clock = new MockClock();
-        _mockPipeline.OnPostConfigureServices += s => s.AddSingleton<IClock>(clock);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _mockPipeline.OnPreConfigureServices += s => s.TryAddSingleton<TimeProvider>(clock);
         _mockPipeline.Initialize();
 
         // ciba request
@@ -509,7 +511,7 @@ public class CibaTokenEndpointTests
 
         // user auth/consent
         var cibaService = _mockPipeline.Resolve<IBackchannelAuthenticationInteractionService>();
-        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId);
+        var request = await cibaService.GetLoginRequestByInternalIdAsync(_mockCibaUserNotificationService.LoginRequest.InternalId, _ct);
         await cibaService.CompleteLoginRequestAsync(new CompleteBackchannelLoginRequest(_mockCibaUserNotificationService.LoginRequest.InternalId)
         {
             ScopesValuesConsented = request.ValidatedResources.RawScopeValues,
@@ -519,11 +521,11 @@ public class CibaTokenEndpointTests
                 IdentityProvider = IdentityServerConstants.LocalIdentityProvider,
             }
                 .CreatePrincipal()
-        });
+        }, _ct);
 
 
         // token request
-        clock.UtcNow = DateTimeOffset.UtcNow.AddHours(1);
+        clock.SetUtcNow(DateTimeOffset.UtcNow.AddHours(1));
 
         var values = JsonSerializer.Deserialize<Dictionary<string, object>>(await cibaResponse.Content.ReadAsStringAsync());
         var requestId = values["auth_req_id"].ToString();
@@ -553,8 +555,8 @@ public class CibaTokenEndpointTests
     [Trait("Category", Category)]
     public async Task too_frequent_request_should_return_error()
     {
-        var clock = new MockClock();
-        _mockPipeline.OnPostConfigureServices += s => s.AddSingleton<IClock>(clock);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _mockPipeline.OnPreConfigureServices += s => s.TryAddSingleton<TimeProvider>(clock);
         _mockPipeline.Initialize();
 
         // ciba request
@@ -628,8 +630,8 @@ public class CibaTokenEndpointTests
     [Trait("Category", Category)]
     public async Task calls_past_interval_should_reset_throttling()
     {
-        var clock = new MockClock();
-        _mockPipeline.OnPostConfigureServices += s => s.AddSingleton<IClock>(clock);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _mockPipeline.OnPreConfigureServices += s => s.TryAddSingleton<TimeProvider>(clock);
         _mockPipeline.Initialize();
 
         // ciba request
@@ -698,7 +700,7 @@ public class CibaTokenEndpointTests
             values["error"].ToString().ShouldBe("slow_down");
         }
 
-        clock.UtcNow = clock.UtcNow.AddSeconds(_mockPipeline.Options.Ciba.DefaultPollingInterval);
+        clock.Advance(TimeSpan.FromSeconds(_mockPipeline.Options.Ciba.DefaultPollingInterval));
 
         {
             var tokenBody = new Dictionary<string, string>
@@ -750,8 +752,8 @@ public class CibaTokenEndpointTests
     {
         _cibaClient.PollingInterval = 10;
 
-        var clock = new MockClock();
-        _mockPipeline.OnPostConfigureServices += s => s.AddSingleton<IClock>(clock);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _mockPipeline.OnPreConfigureServices += s => s.TryAddSingleton<TimeProvider>(clock);
         _mockPipeline.Initialize();
 
         // ciba request
@@ -820,7 +822,7 @@ public class CibaTokenEndpointTests
             values["error"].ToString().ShouldBe("slow_down");
         }
 
-        clock.UtcNow = clock.UtcNow.AddSeconds(6);
+        clock.Advance(TimeSpan.FromSeconds(6));
 
         {
             var tokenBody = new Dictionary<string, string>
@@ -844,7 +846,7 @@ public class CibaTokenEndpointTests
             values["error"].ToString().ShouldBe("slow_down");
         }
 
-        clock.UtcNow = clock.UtcNow.AddSeconds(10);
+        clock.Advance(TimeSpan.FromSeconds(10));
 
         {
             var tokenBody = new Dictionary<string, string>
@@ -896,8 +898,8 @@ public class CibaTokenEndpointTests
     {
         _cibaClient.CibaLifetime = 100;
 
-        var clock = new MockClock();
-        _mockPipeline.OnPostConfigureServices += s => s.AddSingleton<IClock>(clock);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _mockPipeline.OnPreConfigureServices += s => s.TryAddSingleton<TimeProvider>(clock);
         _mockPipeline.Initialize();
 
         // ciba request
@@ -945,7 +947,7 @@ public class CibaTokenEndpointTests
             values["error"].ToString().ShouldBe("authorization_pending");
         }
 
-        clock.UtcNow = clock.UtcNow.AddSeconds(_cibaClient.CibaLifetime.Value + 1);
+        clock.Advance(TimeSpan.FromSeconds(_cibaClient.CibaLifetime.Value + 1));
 
         {
             var tokenBody = new Dictionary<string, string>

@@ -10,8 +10,6 @@ using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.IntegrationTests.Common;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.ResponseHandling;
-using Duende.IdentityServer.Stores;
-using Duende.IdentityServer.Stores.Default;
 using Duende.IdentityServer.Test;
 using Duende.IdentityServer.Validation;
 using Microsoft.AspNetCore.Builder;
@@ -184,22 +182,10 @@ public class AuthorizeTests
         _mockPipeline.LoginWasCalled.ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task signin_request_should_have_authorization_params(Type storeType)
+    public async Task signin_request_should_have_authorization_params()
     {
-        if (storeType != null)
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-            _mockPipeline.Initialize();
-        }
-
         var url = _mockPipeline.CreateAuthorizeUrl(
             clientId: "client1",
             responseType: "id_token",
@@ -245,7 +231,7 @@ public class AuthorizeTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client1/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -271,7 +257,7 @@ public class AuthorizeTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client4/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -301,7 +287,7 @@ public class AuthorizeTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client1/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -332,7 +318,7 @@ public class AuthorizeTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client1/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -341,22 +327,10 @@ public class AuthorizeTests
         authorization.State.ShouldBe("123_state");
     }
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task login_response_and_consent_response_should_receive_authorization_response(Type storeType)
+    public async Task login_response_and_consent_response_should_receive_authorization_response()
     {
-        if (storeType != null)
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-            _mockPipeline.Initialize();
-        }
-
         _mockPipeline.Subject = new IdentityServerUser("bob").CreatePrincipal();
 
         _mockPipeline.ConsentResponse = new ConsentResponse()
@@ -375,7 +349,7 @@ public class AuthorizeTests
             nonce: "123_nonce");
         var response = await _mockPipeline.BrowserClient.GetAsync(url);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client2/callback");
 
         var authorization = new Duende.IdentityModel.Client.AuthorizeResponse(response.Headers.Location.ToString());
@@ -1342,7 +1316,7 @@ public class AuthorizeTests
         // this simulates the login page returning to the returnUrl which is the authorize callback page
         _mockPipeline.BrowserClient.AllowAutoRedirect = false;
         response = await _mockPipeline.BrowserClient.GetAsync(IdentityServerPipeline.BaseUrl + _mockPipeline.LoginReturnUrl);
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client1/callback");
         response.Headers.Location.ToString().ShouldContain("id_token=");
     }
@@ -1368,7 +1342,7 @@ public class AuthorizeTests
         // this simulates the login page returning to the returnUrl which is the authorize callback page
         _mockPipeline.BrowserClient.AllowAutoRedirect = false;
         response = await _mockPipeline.BrowserClient.GetAsync(IdentityServerPipeline.BaseUrl + _mockPipeline.LoginReturnUrl);
-        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         response.Headers.Location.ToString().ShouldStartWith("https://client1/callback");
         response.Headers.Location.ToString().ShouldContain("id_token=");
     }
@@ -1469,31 +1443,17 @@ public class AuthorizeTests
     }
 
 
-    [Theory]
-    [InlineData((Type)null)]
-    [InlineData(typeof(QueryStringAuthorizationParametersMessageStore))]
-    [InlineData(typeof(DistributedCacheAuthorizationParametersMessageStore))]
+    [Fact]
     [Trait("Category", Category)]
-    public async Task custom_request_should_have_authorization_params(Type storeType)
+    public async Task custom_request_should_have_authorization_params()
     {
         var mockAuthzInteractionService = new MockAuthzInteractionService();
         mockAuthzInteractionService.Response.RedirectUrl = "/custom";
 
-        if (storeType != null)
+        _mockPipeline.OnPostConfigureServices += services =>
         {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizeInteractionResponseGenerator), svc => mockAuthzInteractionService);
-                services.AddTransient(typeof(IAuthorizationParametersMessageStore), storeType);
-            };
-        }
-        else
-        {
-            _mockPipeline.OnPostConfigureServices += services =>
-            {
-                services.AddTransient(typeof(IAuthorizeInteractionResponseGenerator), svc => mockAuthzInteractionService);
-            };
-        }
+            services.AddTransient(typeof(IAuthorizeInteractionResponseGenerator), svc => mockAuthzInteractionService);
+        };
         _mockPipeline.Initialize();
 
 
@@ -1702,7 +1662,7 @@ public class MockAuthzInteractionService : IAuthorizeInteractionResponseGenerato
     public InteractionResponse Response { get; set; } = new InteractionResponse();
     public ValidatedAuthorizeRequest Request { get; internal set; }
 
-    public Task<InteractionResponse> ProcessInteractionAsync(ValidatedAuthorizeRequest request, ConsentResponse consent = null)
+    public Task<InteractionResponse> ProcessInteractionAsync(ValidatedAuthorizeRequest request, ConsentResponse consent, Ct _)
     {
         Request = request;
         return Task.FromResult(Response);

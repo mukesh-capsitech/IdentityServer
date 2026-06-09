@@ -33,11 +33,11 @@ public class DefaultSessionManagementService : ISessionManagementService
     }
 
     /// <inheritdoc/>
-    public Task<QueryResult<UserSession>> QuerySessionsAsync(SessionQuery filter = null, CancellationToken cancellationToken = default)
+    public Task<QueryResult<UserSession>> QuerySessionsAsync(SessionQuery filter, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultSessionManagementService.QuerySessions");
 
-        return _serverSideTicketStore.QuerySessionsAsync(filter, cancellationToken);
+        return _serverSideTicketStore.QuerySessionsAsync(filter, ct);
     }
 
     private static readonly string[] OnlyTokenTypes = new[] {
@@ -48,7 +48,7 @@ public class DefaultSessionManagementService : ISessionManagementService
     };
 
     /// <inheritdoc/>
-    public async Task RemoveSessionsAsync(RemoveSessionsContext context, CancellationToken cancellationToken = default)
+    public async Task RemoveSessionsAsync(RemoveSessionsContext context, Ct ct)
     {
         using var activity = Tracing.ServiceActivitySource.StartActivity("DefaultSessionManagementService.RemoveSessions");
 
@@ -61,10 +61,7 @@ public class DefaultSessionManagementService : ISessionManagementService
                 SessionId = context.SessionId,
             };
 
-            if (context.ClientIds != null)
-            {
-                grantFilter.ClientIds = context.ClientIds;
-            }
+            grantFilter.ClientIds = context.ClientIds ?? [];
 
             if (!context.RevokeTokens || !context.RevokeConsents)
             {
@@ -78,7 +75,7 @@ public class DefaultSessionManagementService : ISessionManagementService
                 }
             }
 
-            await _persistedGrantStore.RemoveAllAsync(grantFilter);
+            await _persistedGrantStore.RemoveAllAsync(grantFilter, ct);
         }
 
         // send back channel SLO
@@ -91,7 +88,7 @@ public class DefaultSessionManagementService : ISessionManagementService
                     SubjectId = context.SubjectId,
                     SessionId = context.SessionId,
                 },
-                cancellationToken);
+                ct);
 
             foreach (var session in sessions)
             {
@@ -100,9 +97,9 @@ public class DefaultSessionManagementService : ISessionManagementService
                     SubjectId = session.SubjectId,
                     SessionId = session.SessionId,
                     Issuer = session.Issuer,
-                    ClientIds = session.ClientIds.Where(x => context.ClientIds == null || context.ClientIds.Contains(x)),
+                    ClientIds = session.ClientIds.Where(x => context.ClientIds == null || context.ClientIds.Contains(x)).ToArray(),
                     LogoutReason = LogoutNotificationReason.Terminated
-                });
+                }, ct);
             }
         }
 
@@ -113,7 +110,7 @@ public class DefaultSessionManagementService : ISessionManagementService
             {
                 SubjectId = context.SubjectId,
                 SessionId = context.SessionId,
-            }, cancellationToken);
+            }, ct);
         }
     }
 }

@@ -5,19 +5,17 @@ using Duende.Bff.Tests.TestFramework;
 using Duende.Bff.Tests.TestInfra;
 using Duende.Bff.Yarp;
 using Microsoft.AspNetCore.HttpOverrides;
-using Xunit.Abstractions;
-
 namespace Duende.Bff.Tests.Headers;
 
 public class ApiUseForwardedHeaders : BffTestBase
 {
-    public ApiUseForwardedHeaders(ITestOutputHelper output) : base(output)
+    public ApiUseForwardedHeaders() : base()
     {
         Bff.OnConfigureBff += bff => bff.AddRemoteApis();
 
         Api.OnConfigureApp += app =>
         {
-            app.UseForwardedHeaders(new ForwardedHeadersOptions
+            _ = app.UseForwardedHeaders(new ForwardedHeadersOptions
             {
                 ForwardedHeaders = ForwardedHeaders.XForwardedFor |
                                    ForwardedHeaders.XForwardedProto |
@@ -27,7 +25,7 @@ public class ApiUseForwardedHeaders : BffTestBase
 
         Bff.OnConfigureApp += app =>
         {
-            app.MapRemoteBffApiEndpoint(The.Path, Api.Url());
+            _ = app.MapRemoteBffApiEndpoint(The.Path, Api.Url());
         };
     }
 

@@ -1,35 +1,57 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
-using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Hybrid;
 
 namespace Duende.AspNetCore.Authentication.JwtBearer.DPoP;
 
 /// <summary>
-/// Default implementation of the replay cache using IDistributedCache
+/// Default implementation of the replay cache using Hybrid Cache
 /// </summary>
-internal class ReplayCache : IReplayCache
+/// <remarks>
+/// Constructs new instances of <see cref="ReplayCache"/>.
+/// </remarks>
+internal class ReplayCache(DPoPHybridCacheProvider cacheProvider) : IReplayCache
 {
     private const string Prefix = "DPoPJwtBearerEvents-DPoPReplay-jti-";
 
-    private readonly IDistributedCache _cache;
-
-    /// <summary>
-    /// Constructs new instances of <see cref="ReplayCache"/>.
-    /// </summary>
-    public ReplayCache(IDistributedCache cache) => _cache = cache;
-
-    /// <inheritdoc />
-    public async Task Add(string handle, DateTimeOffset expiration, CancellationToken cancellationToken)
+    private HybridCache Cache
     {
-        var options = new DistributedCacheEntryOptions
+        get
         {
-            AbsoluteExpiration = expiration
-        };
-
-        await _cache.SetAsync(Prefix + handle, [], options, cancellationToken);
+            field ??= cacheProvider.GetCache();
+            return field;
+        }
     }
 
-    /// <inheritdoc />
-    public async Task<bool> Exists(string handle, CancellationToken cancellationToken) => await _cache.GetAsync(Prefix + handle, cancellationToken) != null;
+    public async Task Add(string handle, TimeSpan expiration, Ct ct)
+    {
+        using var activity = Tracing.ActivitySource.StartActivity("ReplayCache.Add");
+
+        var options = new HybridCacheEntryOptions
+        {
+            Expiration = expiration
+        };
+
+        await Cache.SetAsync(Prefix + handle, true, options, cancellationToken: ct);
+    }
+
+    private static readonly HybridCacheEntryOptions ReadOnlyEntryOptions = new()
+    {
+        Flags = HybridCacheEntryFlags.DisableLocalCacheWrite
+                | HybridCacheEntryFlags.DisableDistributedCacheWrite
+                | HybridCacheEntryFlags.DisableUnderlyingData
+    };
+
+    public async Task<bool> Exists(string handle, Ct ct)
+    {
+        using var activity = Tracing.ActivitySource.StartActivity("ReplayCache.Exists");
+
+        // The factory will never be invoked because the ReadOnlyEntryOptions set the DisableUnderlyingData flag
+        return await Cache.GetOrCreateAsync<bool>(
+            Prefix + handle,
+            _ => throw new InvalidOperationException("Can't Happen"),
+            ReadOnlyEntryOptions,
+            cancellationToken: ct);
+    }
 }

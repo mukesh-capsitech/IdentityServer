@@ -1,9 +1,7 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
-
 using System.Security.Claims;
-using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Duende.IdentityServer;
 using Duende.IdentityServer.Models;
@@ -60,8 +58,8 @@ public class DefaultTokenServiceTest : TestBase<InMemoryIdentityServerContainer>
                 Client = _client,
             },
             ValidatedResources = new ResourceValidationResult(new Resources() { ApiScopes = new[] { _scope } }),
-        });
-        var jwt = await _subject.CreateSecurityTokenAsync(token);
+        }, default);
+        var jwt = await _subject.CreateSecurityTokenAsync(token, default);
         //System.Console.WriteLine(jwt);
     }
 }

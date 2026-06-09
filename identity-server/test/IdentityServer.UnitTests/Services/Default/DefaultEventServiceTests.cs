@@ -4,12 +4,12 @@
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Events;
 using UnitTests.Common;
-using UnitTests.Services.Default.KeyManagement;
 
 namespace UnitTests.Services.Default;
 
 public class DefaultEventServiceTests
 {
+    private readonly Ct _ct = TestContext.Current.CancellationToken;
     [Fact]
     public async Task Raising_an_event_without_http_context_does_not_throw()
     {
@@ -24,11 +24,11 @@ public class DefaultEventServiceTests
             // that we don't throw exceptions when there is no http context available.
             new NullHttpContextAccessor(),
             sink,
-            new MockClock());
+            new FakeTimeProvider());
 
         var evt = new TestEvent(id: 123);
 
-        await sut.RaiseAsync(evt);
+        await sut.RaiseAsync(evt, _ct);
 
         sink.Events.ShouldContain(e => e.Id == 123);
     }
