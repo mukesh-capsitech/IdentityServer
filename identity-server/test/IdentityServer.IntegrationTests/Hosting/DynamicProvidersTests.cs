@@ -3,9 +3,11 @@
 
 
 using System.Net;
+using System.Web;
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Hosting.DynamicProviders;
 using Duende.IdentityServer.IntegrationTests.TestFramework;
+using Duende.IdentityServer.IntegrationTests.TestFramework.TestIsolation;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
 using Duende.IdentityServer.Services.Default;
@@ -19,12 +21,15 @@ using Microsoft.Extensions.Logging;
 
 namespace Duende.IdentityServer.IntegrationTests.Hosting;
 
-public class DynamicProvidersTests
+public sealed class DynamicProvidersTests : IAsyncLifetime
 {
     private readonly Ct _ct = TestContext.Current.CancellationToken;
+    private readonly WebServerFixture _webServerFixture;
     private GenericHost _host;
     private GenericHost _idp1;
     private GenericHost _idp2;
+    private readonly TaskCompletionSource _heldRequestLoadedScheme = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _releaseHeldRequest = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private List<OidcProvider> _oidcProviders = new List<OidcProvider>()
     {
@@ -42,8 +47,10 @@ public class DynamicProvidersTests
 
     private Action<IdentityServerOptions> _configureIdentityServerOptions = options => { };
 
-    public DynamicProvidersTests()
+    public DynamicProvidersTests(WebServerFixture webServerFixture)
     {
+        _webServerFixture = webServerFixture;
+
         _idp1 = new GenericHost("https://idp1");
         _idp1.OnConfigureServices += services =>
         {
@@ -60,6 +67,14 @@ public class DynamicProvidersTests
                         RedirectUris = { "https://server/federation/idp1/signin" },
                         PostLogoutRedirectUris = { "https://server/federation/idp1/signout-callback" },
                         FrontChannelLogoutUri = "https://server/federation/idp1/signout",
+                        AllowedScopes = { "openid" }
+                    },
+                    new Client
+                    {
+                        ClientId = "client-v2",
+                        ClientSecrets = { new Secret("secret".Sha256()) },
+                        AllowedGrantTypes = GrantTypes.Code,
+                        RedirectUris = { "https://server/federation/idp1/signin" },
                         AllowedScopes = { "openid" }
                     }
                 })
@@ -225,8 +240,28 @@ public class DynamicProvidersTests
             {
                 await ctx.SignOutAsync(ctx.Request.Query["scheme"]);
             });
+
+            app.MapGet("/load-scheme", async ctx =>
+            {
+                var schemes = ctx.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
+                await schemes.GetSchemeAsync(ctx.Request.Query["scheme"]);
+            });
+
+            app.MapGet("/load-scheme-then-wait-then-challenge", async ctx =>
+            {
+                var schemes = ctx.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
+                await schemes.GetSchemeAsync(ctx.Request.Query["scheme"]);
+                _heldRequestLoadedScheme.SetResult();
+                await _releaseHeldRequest.Task;
+                await ctx.ChallengeAsync(ctx.Request.Query["scheme"],
+                    new AuthenticationProperties { RedirectUri = "/callback" });
+            });
         };
     }
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
     public async Task challenge_should_trigger_authorize_request_to_dynamic_idp()
@@ -259,6 +294,70 @@ public class DynamicProvidersTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
         response.Headers.Location.ToString().ShouldStartWith("https://idp2/connect/authorize");
+    }
+
+    [Fact]
+    public async Task when_provider_changes_while_a_request_holds_the_old_provider_expect_that_request_and_later_challenges_to_use_the_new_provider()
+    {
+        await _host.InitializeAsync();
+        var firstChallenge = await _host.HttpClient.GetAsync(_host.Url("/challenge?scheme=idp1"), _ct);
+        ExtractClientId(firstChallenge).ShouldBe("client");
+
+        var heldRequest = _host.HttpClient.GetAsync(_host.Url("/load-scheme-then-wait-then-challenge?scheme=idp1"), _ct);
+        await _heldRequestLoadedScheme.Task.WaitAsync(_ct);
+
+        _oidcProviders[0] = new OidcProvider
+        {
+            Scheme = "idp1",
+            Authority = "https://idp1",
+            ClientId = "client-v2",
+            ClientSecret = "secret",
+            ResponseType = "code",
+        };
+        var cache = _host.Resolve<HybridCache>(ServiceProviderKeys.ConfigurationStoreCache);
+        var cachePolicy = _host.Resolve<CachePolicy<IdentityProvider>>();
+        await cache.RemoveAsync(cachePolicy.BuildKey("idp1"), _ct);
+        (await _host.HttpClient.GetAsync(_host.Url("/load-scheme?scheme=idp1"), _ct)).EnsureSuccessStatusCode();
+
+        _releaseHeldRequest.SetResult();
+        ExtractClientId(await heldRequest).ShouldBe("client-v2");
+
+        var challengeAfterUpdate = await _host.HttpClient.GetAsync(_host.Url("/challenge?scheme=idp1"), _ct);
+
+        ExtractClientId(challengeAfterUpdate).ShouldBe("client-v2");
+    }
+
+    [Fact]
+    public async Task when_provider_is_deleted_and_recreated_while_a_request_holds_the_old_provider_expect_later_challenges_to_use_the_new_provider()
+    {
+        await _host.InitializeAsync();
+        var firstChallenge = await _host.HttpClient.GetAsync(_host.Url("/challenge?scheme=idp1"), _ct);
+        ExtractClientId(firstChallenge).ShouldBe("client");
+
+        var heldRequest = _host.HttpClient.GetAsync(_host.Url("/load-scheme-then-wait-then-challenge?scheme=idp1"), _ct);
+        await _heldRequestLoadedScheme.Task.WaitAsync(_ct);
+
+        var cache = _host.Resolve<HybridCache>(ServiceProviderKeys.ConfigurationStoreCache);
+        var cachePolicy = _host.Resolve<CachePolicy<IdentityProvider>>();
+        _oidcProviders.RemoveAt(0);
+        await cache.RemoveAsync(cachePolicy.BuildKey("idp1"), _ct);
+        (await _host.HttpClient.GetAsync(_host.Url("/load-scheme?scheme=idp1"), _ct)).EnsureSuccessStatusCode();
+
+        _oidcProviders.Add(new OidcProvider
+        {
+            Scheme = "idp1",
+            Authority = "https://idp1",
+            ClientId = "client-v2",
+            ClientSecret = "secret",
+            ResponseType = "code",
+        });
+
+        _releaseHeldRequest.SetResult();
+        (await heldRequest).StatusCode.ShouldBe(HttpStatusCode.Redirect);
+
+        var challengeAfterRecreate = await _host.HttpClient.GetAsync(_host.Url("/challenge?scheme=idp1"), _ct);
+
+        ExtractClientId(challengeAfterRecreate).ShouldBe("client-v2");
     }
 
     // the cookie processing in this workflow requires updates to .NET5 for our test browser and cookie container
@@ -324,7 +423,8 @@ public class DynamicProvidersTests
         redirectUri.ShouldStartWith("https://server/federation/idp1/signin");
 
         var cache = _host.Resolve<HybridCache>(ServiceProviderKeys.ConfigurationStoreCache);
-        await cache.RemoveAsync(CacheKey.For<IdentityProvider>("idp1"), _ct);
+        var cachePolicy = _host.Resolve<CachePolicy<IdentityProvider>>();
+        await cache.RemoveAsync(cachePolicy.BuildKey("idp1"), _ct);
 
         response = await _host.BrowserClient.GetAsync(redirectUri);
 
@@ -421,5 +521,165 @@ public class DynamicProvidersTests
                     return Task.FromResult((string)null);
                 }));
         }
+    }
+
+    private sealed class NoSpacesFixture : IAsyncDisposable
+    {
+        public required KestrelBasedTestServer MainServer { get; init; }
+        public required KestrelBasedTestServer IdpServer { get; init; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await MainServer.DisposeAsync();
+            await IdpServer.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task no_spaces_host_completes_static_external_login_unchanged()
+    {
+        await using var fixture = await CreateNoSpacesStaticExternalLoginFixtureAsync(
+            nameof(no_spaces_host_completes_static_external_login_unchanged));
+
+        using var mainClient = fixture.MainServer.CreateClient();
+        using var idpClient = fixture.IdpServer.CreateClient();
+
+        var challenge = await mainClient.GetAsync("/test/challenge", _ct);
+        challenge.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        var authorizeUrl = challenge.Headers.Location!.ToString();
+
+        (await idpClient.GetAsync("/login?sub=alice", _ct)).EnsureSuccessStatusCode();
+        var idpAuthorize = await idpClient.GetAsync(authorizeUrl, _ct);
+        idpAuthorize.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
+
+        var callback = await mainClient.GetAsync(idpAuthorize.Headers.Location!.ToString(), _ct);
+        callback.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+
+        var finish = await mainClient.GetAsync(callback.Headers.Location!.ToString(), _ct);
+        finish.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await finish.Content.ReadAsStringAsync(_ct)).ShouldBe("alice");
+    }
+
+    private async Task<NoSpacesFixture> CreateNoSpacesStaticExternalLoginFixtureAsync(string name)
+    {
+        const string oidcScheme = "no-spaces-oidc";
+        const string clientId = "no-spaces-client";
+        const string clientSecret = "secret";
+        var output = TestContext.Current.TestOutputHelper!;
+
+        var mainHostAlias = $"ms{Guid.NewGuid():N}"[..10];
+        var idpHostAlias = $"idp{Guid.NewGuid():N}"[..10];
+
+        KestrelBasedTestServer idpServer = null;
+
+        var mainServer = new KestrelBasedTestServer(
+            mainHostAlias,
+            _webServerFixture,
+            new PrefixedTestOutputHelper(output, name + "-main"),
+            services =>
+            {
+                services.AddRouting();
+
+                // Deliberately no AddSpaces() builder call: this is the no-spaces regression host.
+                services.AddIdentityServer(options => options.KeyManagement.Enabled = false)
+                    .AddInMemoryClients([])
+                    .AddInMemoryApiScopes([])
+                    .AddInMemoryIdentityResources([]);
+
+                services.AddAuthentication()
+                    .AddOpenIdConnect(oidcScheme, options =>
+                    {
+                        options.SignInScheme = IdentityServerConstants.ExternalCookieAuthenticationScheme;
+                        options.Authority = idpServer.BaseAddress.ToString().TrimEnd('/');
+                        options.ClientId = clientId;
+                        options.ClientSecret = clientSecret;
+                        options.CallbackPath = $"/signin-{oidcScheme}";
+                        options.ResponseType = "code";
+                        options.ResponseMode = "query";
+                        options.Scope.Clear();
+                        options.Scope.Add("openid");
+                        options.MapInboundClaims = false;
+                        options.SaveTokens = false;
+                        options.BackchannelHttpHandler = idpServer.CreateHandler();
+                    });
+            },
+            webapp =>
+            {
+                // Deliberately no webapp.UseSpaceResolution().
+                webapp.UseIdentityServer();
+
+                webapp.Use(async (ctx, next) =>
+                {
+                    if (ctx.Request.Path.Value == "/test/challenge")
+                    {
+                        await ctx.ChallengeAsync(oidcScheme,
+                            new AuthenticationProperties { RedirectUri = "/test/finish" });
+                        return;
+                    }
+
+                    if (ctx.Request.Path.Value == "/test/finish")
+                    {
+                        var external = await ctx.AuthenticateAsync(IdentityServerConstants.ExternalCookieAuthenticationScheme);
+                        if (external.Succeeded)
+                        {
+                            ctx.Response.StatusCode = (int)HttpStatusCode.OK;
+                            await ctx.Response.WriteAsync(external.Principal!.FindFirst("sub")!.Value);
+                        }
+                        else
+                        {
+                            ctx.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                        }
+                        return;
+                    }
+
+                    await next(ctx);
+                });
+            });
+
+        idpServer = new KestrelBasedTestServer(
+            idpHostAlias,
+            _webServerFixture,
+            new PrefixedTestOutputHelper(output, name + "-idp"),
+            services =>
+            {
+                services.AddRouting();
+                services.AddAuthorization();
+
+                services.AddIdentityServer(options => options.KeyManagement.Enabled = false)
+                    .AddInMemoryClients([
+                        new Client
+                        {
+                            ClientId = clientId,
+                            ClientSecrets = { new Secret(clientSecret.Sha256()) },
+                            AllowedGrantTypes = GrantTypes.Code,
+                            RequireConsent = false,
+                            RedirectUris = { mainServer.BuildUrl($"/signin-{oidcScheme}").ToString() },
+                            AllowedScopes = { "openid" }
+                        }
+                    ])
+                    .AddInMemoryIdentityResources([new IdentityResources.OpenId()])
+                    .AddDeveloperSigningCredential(persistKey: false);
+            },
+            webapp =>
+            {
+                webapp.UseIdentityServer();
+
+                webapp.MapGet("/login", async ctx =>
+                {
+                    var sub = ctx.Request.Query["sub"].FirstOrDefault() ?? "external-user";
+                    await ctx.SignInAsync(new IdentityServerUser(sub).CreatePrincipal());
+                });
+            });
+
+        await idpServer.StartAsync();
+        await mainServer.StartAsync();
+
+        return new NoSpacesFixture { MainServer = mainServer, IdpServer = idpServer };
+    }
+
+    private static string ExtractClientId(HttpResponseMessage challengeResponse)
+    {
+        challengeResponse.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        return HttpUtility.ParseQueryString(challengeResponse.Headers.Location.Query)["client_id"];
     }
 }

@@ -3,6 +3,7 @@
 
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Models;
+using Duende.IdentityServer.Services.Default;
 using Duende.IdentityServer.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using UnitTests.Common;
@@ -22,8 +23,9 @@ public class CachingClientStoreTests : IDisposable
     public CachingClientStoreTests()
     {
         _serviceProvider = TestHybridCacheHelper.BuildServiceProvider(_fakeTimeProvider);
-        var cache = TestHybridCacheHelper.GetCache(_serviceProvider);
-        _subject = new CachingClientStore<SpyClientStore>(_options, _spy, cache);
+        var cacheFactory = TestHybridCacheHelper.GetCacheFactory(_serviceProvider);
+        var policy = new CachePolicy<Client>(null);
+        _subject = new CachingClientStore<SpyClientStore>(policy, _options, _spy, cacheFactory);
     }
 
     public void Dispose() => _serviceProvider.Dispose();

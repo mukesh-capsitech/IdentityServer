@@ -6,6 +6,7 @@ using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Extensions;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
+using Duende.Shared;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -22,6 +23,7 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
     private readonly IReplayCache _replayCache;
     private readonly IServerUrls _urls;
     private readonly IdentityServerOptions _options;
+    private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
 
     private const string Purpose = nameof(PrivateKeyJwtSecretValidator);
@@ -35,26 +37,45 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
         IServerUrls urls,
         IdentityServerOptions options,
         ILogger<PrivateKeyJwtSecretValidator> logger)
+        : this(issuerNameService, replayCache, urls, options, TimeProvider.System, logger)
+    {
+    }
+
+    /// <summary>
+    /// Instantiates an instance of private_key_jwt secret validator
+    /// </summary>
+    public PrivateKeyJwtSecretValidator(
+        IIssuerNameService issuerNameService,
+        IReplayCache replayCache,
+        IServerUrls urls,
+        IdentityServerOptions options,
+        TimeProvider timeProvider,
+        ILogger<PrivateKeyJwtSecretValidator> logger)
     {
         _issuerNameService = issuerNameService;
         _replayCache = replayCache;
         _urls = urls;
         _options = options;
+        _timeProvider = timeProvider;
         _logger = logger;
     }
+
+    /// <inheritdoc/>
+    public Task<SecretValidationResult> ValidateAsync(IEnumerable<Secret> secrets, ParsedSecret parsedSecret, Ct ct) =>
+        ValidateAsync(secrets, parsedSecret, new SecretValidationContext(), ct);
 
     /// <summary>
     /// Validates a secret
     /// </summary>
     /// <param name="secrets">The stored secrets.</param>
     /// <param name="parsedSecret">The received secret.</param>
+    /// <param name="context">Additional context about the secret being validated.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>
     /// A validation result
     /// </returns>
     /// <exception cref="System.ArgumentException">ParsedSecret.Credential is not a JWT token</exception>
-    /// <inheritdoc/>
-    public async Task<SecretValidationResult> ValidateAsync(IEnumerable<Secret> secrets, ParsedSecret parsedSecret, Ct ct)
+    public async Task<SecretValidationResult> ValidateAsync(IEnumerable<Secret> secrets, ParsedSecret parsedSecret, SecretValidationContext context, Ct ct)
     {
         var fail = new SecretValidationResult { Success = false };
         var success = new SecretValidationResult { Success = true };
@@ -66,7 +87,7 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
 
         if (!(parsedSecret.Credential is string jwtTokenString))
         {
-            _logger.LogError("ParsedSecret.Credential is not a string.");
+            _logger.ParsedSecretCredentialIsNotAString();
             return fail;
         }
 
@@ -77,13 +98,13 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Could not parse secrets");
+            _logger.CouldNotParseSecrets(e);
             return fail;
         }
 
         if (trustedKeys.Count == 0)
         {
-            _logger.LogError("There are no keys available to validate client assertion.");
+            _logger.ThereAreNoKeysAvailableToValidateClient();
             return fail;
         }
 
@@ -124,7 +145,7 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error reading JWT header.");
+            _logger.ErrorReadingJWTHeader(ex);
             return fail;
         }
 
@@ -170,38 +191,45 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
             }.Distinct();
         }
 
-        var handler = new JsonWebTokenHandler() { MaximumTokenSizeInBytes = _options.InputLengthRestrictions.Jwt };
+        var handler = new NonCachedJsonWebTokenHandler { MaximumTokenSizeInBytes = _options.InputLengthRestrictions.Jwt };
         var result = await handler.ValidateTokenAsync(jwtTokenString, tokenValidationParameters);
         if (!result.IsValid)
         {
-            _logger.LogError(result.Exception, "JWT token validation error");
+            _logger.JWTTokenValidationErrorPrivateKeyJwtSecretValidator(result.Exception);
             return fail;
         }
 
         var jwtToken = (JsonWebToken)result.SecurityToken;
         if (jwtToken.Subject != jwtToken.Issuer)
         {
-            _logger.LogError("Both 'sub' and 'iss' in the client assertion token must have a value of client_id.");
+            _logger.BothSubAndIssInTheClientAssertion();
             return fail;
         }
 
         var exp = jwtToken.ValidTo;
         if (exp == DateTime.MinValue)
         {
-            _logger.LogError("exp is missing.");
+            _logger.ExpIsMissing();
             return fail;
         }
 
         var jti = jwtToken.Id;
         if (jti.IsMissing())
         {
-            _logger.LogError("jti is missing.");
+            _logger.JtiIsMissing();
+            return fail;
+        }
+
+        var limit = context.Client?.MaxPrivateKeyJwtLifetime ?? _options.MaxPrivateKeyJwtLifetime;
+        if (limit is { } seconds && exp - _timeProvider.GetUtcNow().UtcDateTime > TimeSpan.FromSeconds(seconds))
+        {
+            _logger.ClientAssertionExpExceedsMaxLifetime(parsedSecret.Id, exp, seconds);
             return fail;
         }
 
         if (await _replayCache.ExistsAsync(Purpose, jti, ct))
         {
-            _logger.LogError("jti is found in replay cache. Possible replay attack.");
+            _logger.JtiIsFoundInReplayCachePossibleReplay();
             return fail;
         }
         else
@@ -250,7 +278,7 @@ public class PrivateKeyJwtSecretValidator : ISecretValidator
 
         if (string.CompareOrdinal(validAudience, 0, tokenAudience, 0, length) == 0)
         {
-            _logger.LogInformation("Audience Validated.Audience: '{audience}'", tokenAudience);
+            _logger.AudienceValidatedAudience(tokenAudience);
 
             return true;
         }

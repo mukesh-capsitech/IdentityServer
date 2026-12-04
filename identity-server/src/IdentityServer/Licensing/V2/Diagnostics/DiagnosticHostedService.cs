@@ -23,8 +23,7 @@ internal class DiagnosticHostedService(DiagnosticSummary diagnosticSummary, IOpt
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "An error occurred while logging the diagnostic summary: {Message}",
-                        ex.Message);
+                    logger.AnErrorOccurredWhileLoggingTheDiagnosticSummary(ex, ex.Message);
                 }
             }
         }
@@ -41,6 +40,6 @@ internal class DiagnosticHostedService(DiagnosticSummary diagnosticSummary, IOpt
     {
         await diagnosticSummary.PrintSummary(ct);
 
-        await base.StopAsync(ct);
+        await base.StopAsync(ct).ConfigureAwait(false);
     }
 }

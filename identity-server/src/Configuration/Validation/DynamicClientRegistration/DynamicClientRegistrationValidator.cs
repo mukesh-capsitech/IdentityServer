@@ -188,9 +188,10 @@ public class DynamicClientRegistrationValidator : IDynamicClientRegistrationVali
             if (context.Request.AbsoluteRefreshTokenLifetime.HasValue)
             {
                 var lifetime = context.Request.AbsoluteRefreshTokenLifetime.Value;
-                if (lifetime <= 0)
+                // 0 means unlimited lifetime
+                if (lifetime < 0)
                 {
-                    return StepResult.Failure("The absolute refresh token lifetime must be greater than 0 if used");
+                    return StepResult.Failure("The absolute refresh token lifetime must be 0 or greater if used");
                 }
                 context.Client.AbsoluteRefreshTokenLifetime = lifetime;
             }
@@ -283,7 +284,7 @@ public class DynamicClientRegistrationValidator : IDynamicClientRegistrationVali
             if (scopes.Contains("offline_access"))
             {
                 scopes = scopes.Where(s => s != "offline_access").ToArray();
-                Logger.LogDebug("offline_access should not be passed as a scope to dynamic client registration. Use the refresh_token grant_type instead.");
+                Logger.OfflineAccessScopeIgnored();
             }
 
             foreach (var scope in scopes)
@@ -307,7 +308,7 @@ public class DynamicClientRegistrationValidator : IDynamicClientRegistrationVali
     /// represents that this step succeeded or failed.</returns>
     protected virtual Task<IStepResult> SetDefaultScopes(DynamicClientRegistrationContext context, Ct ct)
     {
-        Logger.LogDebug("No scopes requested for dynamic client registration, and no default scope behavior implemented. To set default scopes, extend the DynamicClientRegistrationValidator and override the SetDefaultScopes method.");
+        Logger.NoDefaultDynamicClientRegistrationScopes();
         return StepResult.Success();
     }
 
@@ -333,14 +334,7 @@ public class DynamicClientRegistrationValidator : IDynamicClientRegistrationVali
             return StepResult.Failure("Missing jwks parameter - the private_key_jwt token_endpoint_auth_method requires the jwks parameter");
 
         }
-        if (context.Request.Jwks is not null)
-        {
-            context.Request.TokenEndpointAuthenticationMethod ??= OidcConstants.EndpointAuthenticationMethods.PrivateKeyJwt;
-            if (context.Request.TokenEndpointAuthenticationMethod != OidcConstants.EndpointAuthenticationMethods.PrivateKeyJwt)
-            {
-                return StepResult.Failure("Invalid authentication method - the jwks parameter requires the private_key_jwt token_endpoint_auth_method");
-            }
-        }
+        context.Request.TokenEndpointAuthenticationMethod ??= OidcConstants.EndpointAuthenticationMethods.BasicAuthentication;
 
         if (context.Request.Jwks?.Keys is null && context.Request.RequireSignedRequestObject == true)
         {
@@ -376,18 +370,18 @@ public class DynamicClientRegistrationValidator : IDynamicClientRegistrationVali
                 }
                 catch (InvalidOperationException ex)
                 {
-                    Logger.LogError(ex, "Failed to parse jwk");
+                    Logger.JwkParseFailed(ex);
                     return StepResult.Failure("malformed jwk");
                 }
                 catch (JsonException ex)
                 {
-                    Logger.LogError(ex, "Failed to parse jwk");
+                    Logger.JwkParseFailed(ex);
                     return StepResult.Failure("malformed jwk");
                 }
 
                 context.Client.ClientSecrets.Add(new Secret
                 {
-                    Type = "JWK",
+                    Type = Constants.SecretTypes.Jwk,
                     Value = jwk
                 });
             }

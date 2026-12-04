@@ -11,7 +11,9 @@ using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.IntegrationTests.Common;
 using Duende.IdentityServer.IntegrationTests.TestFramework;
+using Duende.IdentityServer.Internal.Saml.Sp;
 using Duende.IdentityServer.Models;
+using Duende.IdentityServer.Saml;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -23,6 +25,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Duende.IdentityServer.IntegrationTests.Endpoints.Saml.DynamicProvider;
 
@@ -37,7 +40,11 @@ namespace Duende.IdentityServer.IntegrationTests.Endpoints.Saml.DynamicProvider;
 /// Both IdentityServer hosts use EF with SQLite in-memory databases. Cross-references
 /// (SAML service providers, OIDC clients) are seeded into the EF stores after each host starts.
 /// </summary>
-internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Action<IServiceCollection>? additionalSpServices = null) : IAsyncLifetime
+internal sealed class SamlDynamicProviderFixture(
+    ITestOutputHelper output,
+    Action<IServiceCollection>? additionalSpServices = null,
+    Action<SamlProvider>? configureSamlProvider = null,
+    X509Certificate2? spIdentityServerSigningCertificate = null) : IAsyncLifetime
 {
     private readonly Ct _ct = TestContext.Current.CancellationToken;
 
@@ -53,7 +60,14 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
     public KestrelTestHost? ClientHost; // Webapp 1 — OIDC client app
 
     // Shared browser client with a single CookieContainer so cookies flow across all 3 hosts
+    public FakeTimeProvider? Clock;      // Shared by the IdP and SP hosts
     public HttpClient? BrowserClient;
+    public CookieContainer? BrowserCookies;
+
+    // Exposed so tests can build an additional, non-auto-redirecting client that shares the
+    // same session cookies as BrowserClient (useful to inspect a single hop's raw response,
+    // e.g. whether a request cleared the IdentityServer session cookie).
+    public CookieContainer? BrowserCookieContainer;
 
     // The test user signed in at Webapp 3
     public const string TestUserSub = "test-user";
@@ -68,7 +82,7 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
         await _spSqliteConnection.OpenAsync(_ct);
 
         // Use current time — Sustainsys does not use TimeProvider abstraction
-        var fakeTimeProvider = new FakeTimeProvider(DateTime.UtcNow);
+        var fakeTimeProvider = Clock = new FakeTimeProvider(DateTime.UtcNow);
 
         // Load the stable signing cert (PFX with private key) for Webapp 3 (IdP)
         var idpSigningCert = X509CertificateLoader.LoadPkcs12(
@@ -105,8 +119,11 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
         // Create a shared browser client with a single CookieContainer so cookies are
         // shared across all 3 hosts during the redirect chain.
         var cookieContainer = new CookieContainer();
+        var browserHandler = new HttpClientHandler { AllowAutoRedirect = true };
+        BrowserCookies = browserHandler.CookieContainer;
+        BrowserCookieContainer = cookieContainer;
         var handler = new CookieHandler(
-            new HttpClientHandler { AllowAutoRedirect = true },
+            browserHandler,
             cookieContainer);
         BrowserClient = new HttpClient(handler);
     }
@@ -129,12 +146,12 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
                         options.KeyManagement.Enabled = false;
                     })
                     .AddSigningCredential(idpSigningCert)
-                    .AddConfigurationStore(options =>
+                    .AddEntityFrameworkConfigurationStore(options =>
                     {
                         options.ResolveDbContextOptions = (_, dbOptions) =>
                             dbOptions.UseSqlite(_idpSqliteConnection);
                     })
-                    .AddOperationalStore(options =>
+                    .AddEntityFrameworkOperationalStore(options =>
                     {
                         options.ResolveDbContextOptions = (_, dbOptions) =>
                             dbOptions.UseSqlite(_idpSqliteConnection);
@@ -166,6 +183,21 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
 
                 app.MapGet("/account/logout", () => Results.Ok());
                 app.MapGet("/consent", () => Results.Ok());
+
+                // IDP-initiated SSO endpoint: triggers unsolicited response to a SP
+                app.MapGet("/idp-initiated-sso", async (HttpContext ctx, IIdpInitiatedSsoService ssoService) =>
+                {
+                    var spEntityId = ctx.Request.Query["sp"].FirstOrDefault() ?? "";
+                    var relayState = ctx.Request.Query["relayState"].FirstOrDefault();
+                    var result = await ssoService.CreateResponseAsync(ctx, spEntityId, relayState, ctx.RequestAborted);
+                    if (result.IsError)
+                    {
+                        ctx.Response.StatusCode = 400;
+                        await ctx.Response.WriteAsync(result.Error ?? "Unknown error", _ct);
+                        return;
+                    }
+                    await result.Response!.ExecuteAsync(ctx);
+                });
             },
             _ct);
 
@@ -196,20 +228,51 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
                 services.AddSingleton<IDistributedCache>(
                     sp => new FakeDistributedCache(sp.GetRequiredService<TimeProvider>()));
 
-                services.AddIdentityServer(options =>
+                var identityServerBuilder = services.AddIdentityServer(options =>
                     {
                         options.UserInteraction.LoginUrl = "/account/login";
                         options.UserInteraction.LogoutUrl = "/account/logout";
                         options.UserInteraction.ConsentUrl = "/consent";
                         options.KeyManagement.Enabled = false;
-                    })
-                    .AddDeveloperSigningCredential(persistKey: false)
-                    .AddConfigurationStore(options =>
+                    });
+
+                var isBuilder = spIdentityServerSigningCertificate != null
+                    // Test-only override: an X509-backed signing credential is required for
+                    // IdentityServer to sign outbound SAML LogoutResponses (SamlSigningService
+                    // cannot wrap a raw, manually registered RSA key without an associated
+                    // key-management container as an X509 certificate). DefaultKeyMaterialService
+                    // picks the *first* registered ISigningCredentialStore, so the developer
+                    // credential must not be registered in this case.
+                    ? identityServerBuilder.AddSigningCredential(spIdentityServerSigningCertificate)
+                    : identityServerBuilder.AddDeveloperSigningCredential(persistKey: false);
+
+                if (spIdentityServerSigningCertificate != null)
+                {
+                    // AddSamlDynamicProvider() alone does not register the Saml2FrontChannelResult
+                    // HTTP writer or the IFrontChannelBinding implementations (normally added by
+                    // the full AddSaml() IdP feature), but SpLogoutCompletionEndpoint (always
+                    // registered) returns that result type, bound via HTTP-Redirect, when actually
+                    // sending the signed outbound LogoutResponse.
+                    identityServerBuilder.AddHttpWriter<
+                        Duende.IdentityServer.Saml.Endpoints.Results.Saml2FrontChannelResult,
+                        Duende.IdentityServer.Saml.Endpoints.Results.Saml2FrontChannelResultHttpWriter>();
+                    services.TryAddEnumerable(new ServiceDescriptor(
+                        typeof(Duende.IdentityServer.Saml.Bindings.IFrontChannelBinding),
+                        typeof(Duende.IdentityServer.Saml.Bindings.HttpPostBinding),
+                        ServiceLifetime.Singleton));
+                    services.TryAddEnumerable(new ServiceDescriptor(
+                        typeof(Duende.IdentityServer.Saml.Bindings.IFrontChannelBinding),
+                        typeof(Duende.IdentityServer.Saml.Bindings.HttpRedirectBinding),
+                        ServiceLifetime.Singleton));
+                }
+
+                isBuilder
+                    .AddEntityFrameworkConfigurationStore(options =>
                     {
                         options.ResolveDbContextOptions = (_, dbOptions) =>
                             dbOptions.UseSqlite(_spSqliteConnection);
                     })
-                    .AddOperationalStore(options =>
+                    .AddEntityFrameworkOperationalStore(options =>
                     {
                         options.ResolveDbContextOptions = (_, dbOptions) =>
                             dbOptions.UseSqlite(_spSqliteConnection);
@@ -234,6 +297,66 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
 
                 app.MapGet("/account/logout", () => Results.Ok());
                 app.MapGet("/consent", () => Results.Ok());
+
+                // Diagnostic endpoint: reports whether the main IdentityServer session
+                // (the session established via SignInAsync in /external-callback) is still
+                // authenticated, and if so, which subject/idp it belongs to. Used by tests to
+                // observe whether a logout request terminated the caller's session.
+                app.MapGet("/__whoami", async (HttpContext ctx) =>
+                {
+                    var result = await ctx.AuthenticateAsync();
+                    await ctx.Response.WriteAsJsonAsync(new
+                    {
+                        authenticated = result.Succeeded,
+                        sub = result.Principal?.FindFirst(JwtClaimTypes.Subject)?.Value,
+                        idp = result.Principal?.FindFirst(JwtClaimTypes.IdentityProvider)?.Value
+                    });
+                });
+
+                // External login callback for IDP-initiated SSO
+                app.MapGet("/external-callback", async (HttpContext ctx) =>
+                {
+                    var result = await ctx.AuthenticateAsync(IdentityServerConstants.ExternalCookieAuthenticationScheme);
+                    if (result.Succeeded != true)
+                    {
+                        ctx.Response.StatusCode = 401;
+                        await ctx.Response.WriteAsync("External auth failed", _ct);
+                        return;
+                    }
+
+                    var externalUser = result.Principal!;
+                    var userIdClaim = externalUser.FindFirst(ClaimTypes.NameIdentifier);
+                    var schemeName = result.Properties!.Items["scheme"];
+                    result.Properties.Items.TryGetValue("relayState", out var relayState);
+
+                    // Sign in as local user
+                    var localUser = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(JwtClaimTypes.Subject, userIdClaim?.Value ?? "unknown"),
+                        new Claim(JwtClaimTypes.Name, externalUser.FindFirst(ClaimTypes.Name)?.Value ?? ""),
+                        new Claim(JwtClaimTypes.IdentityProvider, schemeName ?? "unknown"),
+                        new Claim(JwtClaimTypes.AuthenticationMethod, "external")
+                    ], "external", JwtClaimTypes.Name, JwtClaimTypes.Role));
+
+                    localUser.Identities.First().AddClaims(externalUser.Claims.Where(claim => claim.Type
+                        is Saml2ClaimTypes.Scheme
+                        or Saml2ClaimTypes.LogoutNameIdentifier
+                        or Saml2ClaimTypes.SessionIndex));
+
+                    await ctx.SignInAsync(localUser, new AuthenticationProperties());
+                    await ctx.SignOutAsync(IdentityServerConstants.ExternalCookieAuthenticationScheme);
+
+                    await ctx.Response.WriteAsJsonAsync(new
+                    {
+                        sub = userIdClaim?.Value,
+                        provider = schemeName,
+                        relayState,
+                        sessionIndex = externalUser.FindFirst(Saml2ClaimTypes.SessionIndex)?.Value
+                    }, _ct);
+                });
+
+                app.MapGet("/test/session", async (HttpContext ctx) =>
+                    (await ctx.AuthenticateAsync()).Succeeded ? Results.Ok() : Results.Unauthorized());
             },
             _ct);
 
@@ -249,7 +372,7 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
         var creator = opDb.GetService<IRelationalDatabaseCreator>()!;
         await creator.CreateTablesAsync(_ct);
 
-        db.IdentityProviders.Add(new SamlProvider
+        var samlProvider = new SamlProvider
         {
             Scheme = "saml-idp",
             DisplayName = "SAML IdP (Webapp 3)",
@@ -258,8 +381,12 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
             SingleSignOnServiceUrl = $"{idpUri}/Saml2/SSO",
             SigningCertificateBase64 = idpPublicCertBase64,
             BindingType = "redirect",
-            WantAssertionsSigned = false
-        }.ToEntity());
+            WantAssertionsSigned = false,
+            AllowUnsolicitedAuthnResponse = true,
+            IdpInitiatedCallbackUrl = "/external-callback"
+        };
+        configureSamlProvider?.Invoke(samlProvider);
+        db.IdentityProviders.Add(samlProvider.ToEntity());
 
         db.IdentityResources.Add(new IdentityResources.OpenId().ToEntity());
         db.IdentityResources.Add(new IdentityResources.Profile().ToEntity());
@@ -277,6 +404,7 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
             EntityId = spUri,
             DisplayName = "IdentityServer SP (Webapp 2)",
             Enabled = true,
+            AllowIdpInitiated = true,
             AllowedScopes = new HashSet<string> { "openid", "profile" },
             AssertionConsumerServiceUrls =
             [
@@ -475,6 +603,36 @@ internal sealed class SamlDynamicProviderFixture(ITestOutputHelper output, Actio
 
         using var formContent = new FormUrlEncodedContent(formData);
         return await BrowserClient!.PostAsync(actionUrl, formContent, _ct);
+    }
+
+    /// <summary>
+    /// Triggers the dynamic SAML challenge directly on Webapp 2 (SpHost) and returns the
+    /// resulting HTTP-Redirect binding Location, without following the redirect. Useful for
+    /// inspecting the emitted AuthnRequest query string (SigAlg/Signature) in isolation.
+    /// </summary>
+    public async Task<Uri> GetChallengeRedirectLocationAsync()
+    {
+        using var client = SpHost!.CreateClient(allowAutoRedirect: false);
+        var response = await client.GetAsync("/account/login?ReturnUrl=/", _ct);
+        response.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
+        var location = response.Headers.Location;
+        location.ShouldNotBeNull();
+        return location;
+    }
+
+    /// <summary>
+    /// Re-fetches the dynamic SAML provider from Webapp 2's configured
+    /// <see cref="Duende.IdentityServer.Stores.IIdentityProviderStore"/> (going through the EF store and, if configured,
+    /// the caching decorator), proving that provider properties round trip through storage/cache
+    /// serialization.
+    /// </summary>
+    public async Task<SamlProvider> ReloadSamlProviderFromStoreAsync(string scheme = "saml-idp")
+    {
+        await using var scope = SpHost!.ConfiguredServices.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<Duende.IdentityServer.Stores.IIdentityProviderStore>();
+        var provider = await store.GetBySchemeAsync(scheme, _ct);
+        provider.ShouldNotBeNull();
+        return new SamlProvider(provider!);
     }
 
     public async ValueTask DisposeAsync()

@@ -4,6 +4,7 @@
 
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Models;
+using Duende.Spaces;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace Duende.IdentityServer.Services.KeyManagement;
@@ -11,20 +12,28 @@ namespace Duende.IdentityServer.Services.KeyManagement;
 /// <summary>
 /// Implementation of IKeyProtector based on ASP.NET Core's data protection feature.
 /// </summary>
+/// <remarks>
+/// Signing keys are shared across spaces, so this protector uses the unpartitioned provider
+/// (see <see cref="Duende.Spaces.IUnpartitionedDataProtectionSource"/>). Never create a protector
+/// with the <c>nameof(DataProtectionKeyProtector)</c> purpose through a space-partitioned provider.
+/// </remarks>
 public class DataProtectionKeyProtector : ISigningKeyProtector
 {
     private readonly KeyManagementOptions _options;
     private readonly IDataProtector _dataProtectionProvider;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>
     /// Constructor for DataProtectionKeyProtector.
     /// </summary>
     /// <param name="options"></param>
     /// <param name="dataProtectionProvider"></param>
-    public DataProtectionKeyProtector(KeyManagementOptions options, IDataProtectionProvider dataProtectionProvider)
+    /// <param name="timeProvider"></param>
+    public DataProtectionKeyProtector(KeyManagementOptions options, IDataProtectionProvider dataProtectionProvider, TimeProvider timeProvider)
     {
         _options = options;
-        _dataProtectionProvider = dataProtectionProvider.CreateProtector(nameof(DataProtectionKeyProtector));
+        _dataProtectionProvider = dataProtectionProvider.GetUnpartitioned().CreateProtector(nameof(DataProtectionKeyProtector));
+        _timeProvider = timeProvider;
     }
 
     /// <inheritdoc/>
@@ -40,7 +49,7 @@ public class DataProtectionKeyProtector : ISigningKeyProtector
         return new SerializedKey
         {
             Version = 1,
-            Created = DateTime.UtcNow,
+            Created = _timeProvider.GetUtcNow().UtcDateTime,
             Id = key.Id,
             Algorithm = key.Algorithm,
             IsX509Certificate = key.HasX509Certificate,

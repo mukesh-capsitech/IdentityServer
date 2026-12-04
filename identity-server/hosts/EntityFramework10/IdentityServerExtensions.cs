@@ -39,6 +39,9 @@ internal static class IdentityServerExtensions
             options.Events.RaiseInformationEvents = true;
 
             options.EmitScopesAsSpaceDelimitedStringInJwt = true;
+            // Enabled for the mvc.jar-uri.jwt sample client. Don't copy this into a production host without
+            // restricting the outgoing connections; see
+            // https://docs.duendesoftware.com/identityserver/tokens/jar/#protecting-against-ssrf
             options.Endpoints.EnableJwtRequestUri = true;
 
             options.UserInteraction.CreateAccountUrl = "/Account/Create";
@@ -64,12 +67,12 @@ internal static class IdentityServerExtensions
         })
             .AddTestUsers(TestUsers.Users)
             // this adds the config data from DB (clients, resources, CORS)
-            .AddConfigurationStore(options =>
+            .AddEntityFrameworkConfigurationStore(options =>
             {
                 options.ConfigureDbContext = builder => builder.UseSqlServer(connectionString);
             })
             // this adds the operational data from DB (codes, tokens, consents)
-            .AddOperationalStore(options =>
+            .AddEntityFrameworkOperationalStore(options =>
             {
                 options.ConfigureDbContext = builder => builder.UseSqlServer(connectionString);
 

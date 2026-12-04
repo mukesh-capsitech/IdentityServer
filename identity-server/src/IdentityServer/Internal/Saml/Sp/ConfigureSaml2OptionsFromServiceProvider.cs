@@ -58,6 +58,7 @@ internal sealed class ConfigureSaml2OptionsFromServiceProvider : IConfigureNamed
 
         var spOptions = _spOptionsMonitor.Get(_scheme);
 
+        options.SPOptions.TimeProvider = _timeProvider;
         options.SPOptions.ModulePath = string.IsNullOrWhiteSpace(spOptions.ModulePath)
             ? SamlServiceProviderDefaults.ModulePath
             : spOptions.ModulePath;
@@ -68,6 +69,16 @@ internal sealed class ConfigureSaml2OptionsFromServiceProvider : IConfigureNamed
         }
 
         options.SPOptions.WantAssertionsSigned = spOptions.WantAssertionsSigned;
+
+        if (!string.IsNullOrWhiteSpace(spOptions.IdpInitiatedCallbackUrl))
+        {
+            options.SPOptions.IdpInitiatedCallbackUrl = new Uri(spOptions.IdpInitiatedCallbackUrl, UriKind.RelativeOrAbsolute);
+        }
+
+        options.SPOptions.MaxRelayStateLength = spOptions.MaxRelayStateLength;
+        options.SPOptions.MaxXmlNestingDepth = spOptions.MaxXmlNestingDepth;
+
+        options.SPOptions.AuthenticateRequestSigningBehavior = AuthnRequestSigningBehaviorMapper.Map(spOptions.AuthnRequestSigningBehavior);
 
         // Add SP signing certificate if configured
         if (!string.IsNullOrWhiteSpace(spOptions.SpSigningCertificateBase64))

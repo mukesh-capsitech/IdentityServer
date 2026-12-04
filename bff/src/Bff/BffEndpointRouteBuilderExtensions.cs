@@ -27,7 +27,7 @@ public static class BffEndpointRouteBuilderExtensions
         where T : IBffEndpoint
     {
         var service = context.RequestServices.GetRequiredService<T>();
-        return service.ProcessRequestAsync(context);
+        return service.ProcessRequestAsync(context, context.RequestAborted);
     }
 
     /// <summary>
@@ -200,7 +200,7 @@ public static class BffEndpointRouteBuilderExtensions
 
     internal static void CheckLicense(this IServiceProvider serviceProvider)
     {
-        var license = serviceProvider.GetRequiredService<LicenseValidator>();
-        _ = license.CheckLicense();
+        var license = serviceProvider.GetRequiredService<BffLicenseValidator>();
+        license.ValidateLicense();
     }
 }

@@ -2,7 +2,7 @@
 // See LICENSE in the project root for license information.
 
 
-using Duende.IdentityServer.EntityFramework.Extensions;
+using System.Data.Common;
 using Duende.IdentityServer.EntityFramework.Interfaces;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Stores;
@@ -70,11 +70,11 @@ public class ServerSideSessionStore : IServerSideSessionStore
         try
         {
             await Context.SaveChangesAsync(ct);
-            Logger.LogDebug("Created new server-side session {serverSideSessionKey} in database", session.Key);
+            Log.CreatedNewServerSideSessionValueInDatabase(Logger, session.Key);
         }
         catch (DbUpdateException ex)
         {
-            Logger.LogWarning("Exception creating new server-side session in database: {error}", ex.Message);
+            Log.ExceptionCreatingNewServerSideSessionInDatabase(Logger, ex.Message);
         }
     }
 
@@ -101,16 +101,18 @@ public class ServerSideSessionStore : IServerSideSessionStore
                 Renewed = entity.Renewed,
                 Expires = entity.Expires,
                 Ticket = entity.Data,
+                Version = entity.Version,
             };
         }
 
-        Logger.LogDebug("Found server-side session {serverSideSessionKey} in database: {serverSideSessionKeyFound}", key, model != null);
+        var found = model != null;
+        Log.FoundServerSideSessionValueInDatabaseValue(Logger, key, found);
 
         return model;
     }
 
     /// <inheritdoc/>
-    public virtual async Task UpdateSessionAsync(ServerSideSession session, Ct ct)
+    public virtual async Task<bool> UpdateSessionAsync(ServerSideSession session, Ct ct)
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("ServerSideSessionStore.UpdateSession");
 
@@ -120,8 +122,13 @@ public class ServerSideSessionStore : IServerSideSessionStore
 
         if (entity == null)
         {
-            Logger.LogDebug("No server-side session {serverSideSessionKey} found in database. Update failed.", session.Key);
-            return;
+            Log.NoServerSideSessionValueFoundInDatabase(Logger, session.Key);
+            return false;
+        }
+
+        if (session.Version != 0 && session.Version != entity.Version)
+        {
+            return false;
         }
 
         entity.Scheme = session.Scheme;
@@ -132,15 +139,24 @@ public class ServerSideSessionStore : IServerSideSessionStore
         entity.Renewed = session.Renewed;
         entity.Expires = session.Expires;
         entity.Data = session.Ticket;
+        entity.Version++;
 
         try
         {
             await Context.SaveChangesAsync(ct);
-            Logger.LogDebug("Updated server-side session {serverSideSessionKey} in database", session.Key);
+            Log.UpdatedServerSideSessionValueInDatabase(Logger, session.Key);
+            return true;
         }
         catch (DbUpdateException ex)
         {
-            Logger.LogWarning("Exception updating existing server side session {serverSideSessionKey} in database: {error}", session.Key, ex.Message);
+            Log.ExceptionUpdatingExistingServerSideSessionValueIn(Logger, session.Key, ex.Message);
+
+            foreach (var entry in ex.Entries)
+            {
+                entry.State = EntityState.Detached;
+            }
+
+            return false;
         }
     }
 
@@ -155,20 +171,18 @@ public class ServerSideSessionStore : IServerSideSessionStore
 
         if (entity == null)
         {
-            Logger.LogDebug("No server side session {serverSideSessionKey} found in database. Delete failed.", key);
+            Log.NoServerSideSessionValueFoundInDatabase2(Logger, key);
             return;
         }
 
-        Context.ServerSideSessions.Remove(entity);
-
         try
         {
-            await Context.SaveChangesAsync(ct);
-            Logger.LogDebug("Deleted server-side session {serverSideSessionKey} in database", key);
+            await Context.ServerSideSessions.Where(x => x.Id == entity.Id).ExecuteDeleteAsync(ct);
+            Log.DeletedServerSideSessionValueInDatabase(Logger, key);
         }
-        catch (DbUpdateException ex)
+        catch (DbException ex)
         {
-            Logger.LogWarning("Exception deleting server-side session {serverSideSessionKey} in database: {error}", key, ex.Message);
+            Log.ExceptionDeletingServerSideSessionValueInDatabase(Logger, key, ex.Message);
         }
     }
 
@@ -196,9 +210,10 @@ public class ServerSideSessionStore : IServerSideSessionStore
             Renewed = entity.Renewed,
             Expires = entity.Expires,
             Ticket = entity.Data,
+            Version = entity.Version,
         }).ToArray();
 
-        Logger.LogDebug("Found {serverSideSessionCount} server-side sessions for {@filter}", results.Length, filter);
+        Log.FoundValueServerSideSessionsForValue(Logger, results.Length, filter);
 
         return results;
     }
@@ -214,16 +229,16 @@ public class ServerSideSessionStore : IServerSideSessionStore
             .ToArrayAsync(ct);
         entities = Filter(entities.AsQueryable(), filter).ToArray();
 
-        Context.ServerSideSessions.RemoveRange(entities);
+        var sessionRowIdsToDelete = entities.Select(x => x.Id).ToArray();
 
         try
         {
-            await Context.SaveChangesAsync(ct);
-            Logger.LogDebug("Removed {serverSideSessionCount} server-side sessions from database for {@filter}", entities.Length, filter);
+            await Context.ServerSideSessions.Where(x => sessionRowIdsToDelete.Contains(x.Id)).ExecuteDeleteAsync(ct);
+            Log.RemovedValueServerSideSessionsFromDatabaseFor(Logger, entities.Length, filter);
         }
-        catch (DbUpdateException ex)
+        catch (DbException ex)
         {
-            Logger.LogInformation("Error removing {serverSideSessionCount} server-side sessions from database for {@filter}: {error}", entities.Length, filter, ex.Message);
+            Log.ErrorRemovingValueServerSideSessionsFromDatabase(Logger, entities.Length, filter, ex.Message);
         }
     }
 
@@ -247,23 +262,35 @@ public class ServerSideSessionStore : IServerSideSessionStore
     {
         using var activity = Tracing.StoreActivitySource.StartActivity("ServerSideSessionStore.GetAndRemoveExpiredSessions");
 
+        var now = TimeProvider.GetUtcNow().UtcDateTime;
         var entities = await Context.ServerSideSessions
-                            .Where(x => x.Expires < TimeProvider.GetUtcNow().UtcDateTime)
+                            .AsNoTracking()
+                            .Where(x => x.Expires < now)
                             .OrderBy(x => x.Id)
                             .Take(count)
                             .ToArrayAsync(ct);
 
+        // The deletes run in one transaction, so a failure part way through deletes nothing: a session that is
+        // deleted but not returned would never get its expiration processing (logout, token revocation).
+        // A transaction the caller already started is used as is; otherwise the execution strategy runs it,
+        // because a retrying strategy (EnableRetryOnFailure) refuses a transaction started outside it.
+        var database = ((DbContext)Context).Database;
+        var removed = database.CurrentTransaction != null
+            ? await DeleteStillExpiredAsync(entities, now, ct)
+            : await database.CreateExecutionStrategy().ExecuteAsync(async (Ct attemptCt) =>
+            {
+                await using var tx = await database.BeginTransactionAsync(attemptCt);
+                var deleted = await DeleteStillExpiredAsync(entities, now, attemptCt);
+                await tx.CommitAsync(attemptCt);
+                return deleted;
+            }, ct);
+
         if (entities.Length > 0)
         {
-            Context.ServerSideSessions.RemoveRange(entities);
-
-            var list = await Context.SaveChangesWithConcurrencyCheckAsync<Entities.ServerSideSession>(Logger, ct);
-            entities = entities.Except(list).ToArray();
-
-            Logger.LogDebug("Found and removed {serverSideSessionCount} expired server-side sessions", entities.Length);
+            Log.FoundAndRemovedValueExpiredServerSideSessions(Logger, removed.Count);
         }
 
-        var results = entities.Select(entity => new ServerSideSession
+        var results = removed.Select(entity => new ServerSideSession
         {
             Key = entity.Key,
             Scheme = entity.Scheme,
@@ -277,6 +304,26 @@ public class ServerSideSessionStore : IServerSideSessionStore
         }).ToArray();
 
         return results;
+    }
+
+    // Deletes each session only while it is still expired, so a session renewed since it was selected stays,
+    // and returns the sessions it deleted.
+    private async Task<List<Entities.ServerSideSession>> DeleteStillExpiredAsync(Entities.ServerSideSession[] entities, DateTime now, Ct ct)
+    {
+        var removed = new List<Entities.ServerSideSession>(entities.Length);
+        foreach (var entity in entities)
+        {
+            var deleted = await Context.ServerSideSessions
+                .Where(x => x.Id == entity.Id && x.Expires < now)
+                .ExecuteDeleteAsync(ct);
+
+            if (deleted > 0)
+            {
+                removed.Add(entity);
+            }
+        }
+
+        return removed;
     }
 
     /// <inheritdoc/>
@@ -357,14 +404,14 @@ public class ServerSideSessionStore : IServerSideSessionStore
         {
             ResultsToken = resultsToken,
             HasNextResults = pagination.HasNext,
-            HasPrevResults = pagination.HasPrev,
+            HasPreviousResults = pagination.HasPrev,
             TotalCount = pagination.TotalCount,
             TotalPages = pagination.TotalPages,
             CurrentPage = pagination.CurrentPage,
             Results = models
         };
 
-        Logger.LogDebug("Found {serverSideSessionCount} server-side sessions in database", models.Length);
+        Log.FoundValueServerSideSessionsInDatabase(Logger, models.Length);
 
         return result;
     }

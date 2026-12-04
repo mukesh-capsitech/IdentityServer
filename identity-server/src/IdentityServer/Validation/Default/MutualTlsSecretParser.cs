@@ -5,6 +5,7 @@
 using Duende.IdentityServer.Configuration;
 using Duende.IdentityServer.Extensions;
 using Duende.IdentityServer.Models;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -43,11 +44,11 @@ public class MutualTlsSecretParser : ISecretParser
     /// <inheritdoc/>
     public async Task<ParsedSecret> ParseAsync(HttpContext context, Ct ct)
     {
-        _logger.LogDebug("Start parsing for client id in post body");
+        _logger.StartParsingForClientIdInPostBody();
 
         if (!context.Request.HasApplicationFormContentType())
         {
-            _logger.LogDebug("Content type is not a form");
+            _logger.ContentTypeIsNotAFormMutualTlsSecretParser();
             return null;
         }
 
@@ -62,7 +63,7 @@ public class MutualTlsSecretParser : ISecretParser
             {
                 if (id.Length > _options.InputLengthRestrictions.ClientId)
                 {
-                    _logger.LogError("Client ID exceeds maximum length.");
+                    _logger.ClientIDExceedsMaximumLengthMutualTlsSecretParser();
                     return null;
                 }
 
@@ -70,7 +71,14 @@ public class MutualTlsSecretParser : ISecretParser
 
                 if (clientCertificate is null)
                 {
-                    _logger.LogDebug("Client certificate not present");
+                    _logger.ClientCertificateNotPresent();
+                    return null;
+                }
+
+                var authenticationResult = await context.AuthenticateAsync(_options.MutualTls.ClientCertificateAuthenticationScheme);
+                if (!authenticationResult.Succeeded)
+                {
+                    _logger.ClientCertificateRejectedByAuthenticationScheme();
                     return null;
                 }
 
@@ -83,7 +91,7 @@ public class MutualTlsSecretParser : ISecretParser
             }
         }
 
-        _logger.LogDebug("No post body found");
+        _logger.NoPostBodyFound();
         return null;
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Duende Software. All rights reserved.
 // See LICENSE in the project root for license information.
 
+#nullable enable
 
 using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
@@ -12,61 +13,37 @@ using Duende.IdentityServer.Logging.Models;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
 using Duende.IdentityServer.Stores;
+using Duende.Shared;
 using Microsoft.Extensions.Logging;
-using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Duende.IdentityServer.Validation;
 
-internal class TokenValidator : ITokenValidator
+internal partial class TokenValidator(
+    IdentityServerOptions options,
+    IIssuerNameService issuerNameService,
+    IClientStore clients,
+    IProfileService profile,
+    IReferenceTokenStore referenceTokenStore,
+    ICustomTokenValidator customValidator,
+    IKeyMaterialService keys,
+    ISessionCoordinationService sessionCoordinationService,
+    TimeProvider timeProvider,
+    ILogger<TokenValidator> logger)
+    : ITokenValidator
 {
-    private readonly ILogger _logger;
-    private readonly IdentityServerOptions _options;
-    private readonly IIssuerNameService _issuerNameService;
-    private readonly IReferenceTokenStore _referenceTokenStore;
-    private readonly ICustomTokenValidator _customValidator;
-    private readonly IClientStore _clients;
-    private readonly IProfileService _profile;
-    private readonly IKeyMaterialService _keys;
-    private readonly ISessionCoordinationService _sessionCoordinationService;
-    private readonly TimeProvider _timeProvider;
-    private readonly TokenValidationLog _log;
+    private readonly ILogger _logger = logger;
+    private readonly TokenValidationLog _log = new();
 
-    public TokenValidator(
-        IdentityServerOptions options,
-        IIssuerNameService issuerNameService,
-        IClientStore clients,
-        IProfileService profile,
-        IReferenceTokenStore referenceTokenStore,
-        ICustomTokenValidator customValidator,
-        IKeyMaterialService keys,
-        ISessionCoordinationService sessionCoordinationService,
-        TimeProvider timeProvider,
-        ILogger<TokenValidator> logger)
-    {
-        _options = options;
-        _issuerNameService = issuerNameService;
-        _clients = clients;
-        _profile = profile;
-        _referenceTokenStore = referenceTokenStore;
-        _customValidator = customValidator;
-        _keys = keys;
-        _sessionCoordinationService = sessionCoordinationService;
-        _timeProvider = timeProvider;
-        _logger = logger;
-
-        _log = new TokenValidationLog();
-    }
-
-    public async Task<TokenValidationResult> ValidateIdentityTokenAsync(string token, string clientId, bool validateLifetime, Ct ct)
+    public async Task<TokenValidationResult> ValidateIdentityTokenAsync(string token, string? clientId, bool validateLifetime, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("TokenValidator.ValidateIdentityToken");
 
-        _logger.LogDebug("Start identity token validation");
+        _logger.StartIdentityTokenValidation();
 
-        if (token.Length > _options.InputLengthRestrictions.Jwt)
+        if (token.Length > options.InputLengthRestrictions.Jwt)
         {
-            _logger.LogError("JWT too long");
+            _logger.JWTTooLong();
             return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
         }
 
@@ -76,7 +53,7 @@ internal class TokenValidator : ITokenValidator
 
             if (clientId.IsMissing())
             {
-                _logger.LogError("No clientId supplied, can't find id in identity token.");
+                _logger.NoClientIdSuppliedCanTFindIdIn();
                 return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
             }
         }
@@ -84,92 +61,106 @@ internal class TokenValidator : ITokenValidator
         _log.ClientId = clientId;
         _log.ValidateLifetime = validateLifetime;
 
-        var client = await _clients.FindEnabledClientByIdAsync(clientId, ct);
+        var client = await clients.FindEnabledClientByIdAsync(clientId, ct);
         if (client == null)
         {
-            _logger.LogError("Unknown or disabled client: {clientId}.", clientId);
+            _logger.UnknownOrDisabledClient(clientId);
             return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
         }
 
         _log.ClientName = client.ClientName;
-        _logger.LogDebug("Client found: {clientId} / {clientName}", client.ClientId, client.ClientName);
+        _logger.ClientFoundForTokenValidation(client.ClientId, client.ClientName);
 
-        var keys = await _keys.GetValidationKeysAsync(ct);
-        var result = await ValidateJwtAsync(token, keys, ct, validateLifetime: validateLifetime, audience: clientId);
+        var keys1 = await keys.GetValidationKeysAsync(ct);
+        var result = await ValidateJwtAsync(token, keys1, ct, validateLifetime: validateLifetime, audience: clientId);
 
         result.Client = client;
 
         if (result.IsError)
         {
-            LogError("Error validating JWT");
+            LogInformation("Error validating JWT");
             return result;
         }
 
-        _logger.LogDebug("Calling into custom token validator: {type}", _customValidator.GetType().FullName);
-        var customResult = await _customValidator.ValidateIdentityTokenAsync(result, ct);
+        _logger.CallingIntoCustomTokenValidator(customValidator.GetType().FullName);
+        var customResult = await customValidator.ValidateIdentityTokenAsync(result, ct);
 
         if (customResult.IsError)
         {
-            LogError("Custom validator failed: " + (customResult.Error ?? "unknown"));
+            LogInformation("Custom validator failed: " + (customResult.Error ?? "unknown"));
             return customResult;
         }
 
-        _log.Claims = customResult.Claims.ToClaimsDictionary();
+        _log.Claims = customResult.Claims?.ToClaimsDictionary() ?? [];
 
         LogSuccess();
         return customResult;
     }
 
-    public async Task<TokenValidationResult> ValidateAccessTokenAsync(string token, string expectedScope, Ct ct)
+    public async Task<TokenValidationResult> ValidateAccessTokenAsync(string token, string? expectedScope, Ct ct)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("TokenValidator.ValidateAccessToken");
 
-        _logger.LogTrace("Start access token validation");
+        _logger.StartAccessTokenValidation();
 
         _log.ExpectedScope = expectedScope;
         _log.ValidateLifetime = true;
 
         TokenValidationResult result;
 
-        if (token.Contains('.', StringComparison.InvariantCulture))
-        {
-            if (token.Length > _options.InputLengthRestrictions.Jwt)
-            {
-                _logger.LogError("JWT too long");
+        // Distinguish JWTs from reference tokens by looking for '.', but bound the scan.
+        // Scanning the whole string would let an attacker send an arbitrarily long token with
+        // no '.' and force a full scan before any length check could reject it.
+        //
+        // Scanning only the first maxLength characters is safe: if the token is longer than
+        // that it exceeds *both* limits, so it is rejected below whichever way we classify it.
+        // Within maxLength the window is the entire token, so classification is exact.
+        var restrictions = options.InputLengthRestrictions;
+        var maxLength = Math.Max(restrictions.Jwt, restrictions.TokenHandle);
+        // Clamp to >= 0 so a misconfigured negative restriction cannot make AsSpan throw
+        // before the length check below rejects the token.
+        var scanLength = Math.Clamp(maxLength, 0, token.Length);
+        var isJwt = token.AsSpan(0, scanLength).Contains('.');
 
-                return new TokenValidationResult
-                {
-                    IsError = true,
-                    Error = OidcConstants.ProtectedResourceErrors.InvalidToken,
-                    ErrorDescription = "Token too long"
-                };
+        if (token.Length > (isJwt ? restrictions.Jwt : restrictions.TokenHandle))
+        {
+            // These two messages are the only externally observable difference between the
+            // JWT and reference-token rejection paths (Error and ErrorDescription are
+            // identical for both), so a test asserts on them to prove the scan above stays
+            // within maxLength. Changing the wording will break that test.
+            if (isJwt)
+            {
+                LogJwtTooLong();
+            }
+            else
+            {
+                LogTokenHandleTooLong();
             }
 
-            _log.AccessTokenType = AccessTokenType.Jwt.ToString();
+            return new TokenValidationResult
+            {
+                IsError = true,
+                Error = OidcConstants.ProtectedResourceErrors.InvalidToken,
+                ErrorDescription = "Token too long"
+            };
+        }
+
+        if (isJwt)
+        {
+            _log.AccessTokenType = nameof(AccessTokenType.Jwt);
             result = await ValidateJwtAsync(
                 token,
-                await _keys.GetValidationKeysAsync(ct),
+                await keys.GetValidationKeysAsync(ct),
                 ct);
         }
         else
         {
-            if (token.Length > _options.InputLengthRestrictions.TokenHandle)
-            {
-                _logger.LogError("token handle too long");
-
-                return new TokenValidationResult
-                {
-                    IsError = true,
-                    Error = OidcConstants.ProtectedResourceErrors.InvalidToken,
-                    ErrorDescription = "Token too long"
-                };
-            }
-
-            _log.AccessTokenType = AccessTokenType.Reference.ToString();
+            _log.AccessTokenType = nameof(AccessTokenType.Reference);
             result = await ValidateReferenceAccessTokenAsync(token, ct);
         }
 
-        _log.Claims = result.Claims.ToClaimsDictionary();
+        var claimsDictionary = result.Claims?.ToClaimsDictionary() ?? [];
+        _log.Claims = claimsDictionary;
 
         if (result.IsError)
         {
@@ -177,13 +168,13 @@ internal class TokenValidator : ITokenValidator
         }
 
         // make sure client is still active (if client_id claim is present)
-        var clientClaim = result.Claims.FirstOrDefault(c => c.Type == JwtClaimTypes.ClientId);
+        var clientClaim = result.Claims?.FirstOrDefault(c => c.Type == JwtClaimTypes.ClientId);
         if (clientClaim != null)
         {
-            var client = await _clients.FindEnabledClientByIdAsync(clientClaim.Value, ct);
+            var client = await clients.FindEnabledClientByIdAsync(clientClaim.Value, ct);
             if (client == null)
             {
-                _logger.LogError("Client deleted or disabled: {clientId}", clientClaim.Value);
+                _logger.ClientDeletedOrDisabled(clientClaim.Value);
 
                 result.IsError = true;
                 result.Error = OidcConstants.ProtectedResourceErrors.InvalidToken;
@@ -194,10 +185,10 @@ internal class TokenValidator : ITokenValidator
         }
 
         // make sure user is still active (if sub claim is present)
-        var subClaim = result.Claims.FirstOrDefault(c => c.Type == JwtClaimTypes.Subject);
+        var subClaim = result.Claims?.FirstOrDefault(c => c.Type == JwtClaimTypes.Subject);
         if (subClaim != null)
         {
-            var principal = Principal.Create("tokenvalidator", result.Claims.ToArray());
+            var principal = Principal.Create("tokenvalidator", result.Claims?.ToArray() ?? []);
 
             if (result.ReferenceTokenId.IsPresent())
             {
@@ -205,13 +196,20 @@ internal class TokenValidator : ITokenValidator
                     .AddClaim(new Claim(JwtClaimTypes.ReferenceTokenId, result.ReferenceTokenId));
             }
 
-            var isActiveCtx = new IsActiveContext(principal, result.Client,
+            if (result.Client == null)
+            {
+                LogInformation("Access token has no associated client");
+                return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
+            }
+
+            var resultClient = result.Client;
+            var isActiveCtx = new IsActiveContext(principal, resultClient,
                 IdentityServerConstants.ProfileIsActiveCallers.AccessTokenValidation);
-            await _profile.IsActiveAsync(isActiveCtx, ct);
+            await profile.IsActiveAsync(isActiveCtx, ct);
 
             if (isActiveCtx.IsActive == false)
             {
-                _logger.LogError("User marked as not active: {subject}", subClaim.Value);
+                _logger.UserMarkedAsNotActive(subClaim.Value);
 
                 result.IsError = true;
                 result.Error = OidcConstants.ProtectedResourceErrors.InvalidToken;
@@ -224,17 +222,17 @@ internal class TokenValidator : ITokenValidator
             var sid = principal.FindFirstValue("sid");
             if (sid != null)
             {
-                var sessionResult = await _sessionCoordinationService.ValidateSessionAsync(new SessionValidationRequest
+                var sessionResult = await sessionCoordinationService.ValidateSessionAsync(new SessionValidationRequest
                 {
                     SubjectId = sub,
                     SessionId = sid,
-                    Client = result.Client,
+                    Client = resultClient,
                     Type = SessionValidationType.AccessToken
                 }, ct);
 
                 if (!sessionResult)
                 {
-                    _logger.LogError("Server-side session invalid for subject Id {subjectId} and session Id {sessionId}.", sub, sid);
+                    _logger.ServerSideSessionInvalidForSubjectIdAnd(sub, sid);
                     return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
                 }
             }
@@ -243,21 +241,21 @@ internal class TokenValidator : ITokenValidator
         // check expected scope(s)
         if (expectedScope.IsPresent())
         {
-            var scope = result.Claims.FirstOrDefault(c =>
+            var scope = result.Claims?.FirstOrDefault(c =>
                 c.Type == JwtClaimTypes.Scope && c.Value == expectedScope);
             if (scope == null)
             {
-                LogError($"Checking for expected scope {expectedScope} failed");
+                LogInformation($"Checking for expected scope {expectedScope} failed");
                 return Invalid(OidcConstants.ProtectedResourceErrors.InsufficientScope);
             }
         }
 
-        _logger.LogDebug("Calling into custom token validator: {type}", _customValidator.GetType().FullName);
-        var customResult = await _customValidator.ValidateAccessTokenAsync(result, ct);
+        _logger.CallingIntoCustomTokenValidatorTokenValidator(customValidator.GetType().FullName);
+        var customResult = await customValidator.ValidateAccessTokenAsync(result, ct);
 
         if (customResult.IsError)
         {
-            LogError("Custom validator failed: " + (customResult.Error ?? "unknown"));
+            LogInformation("Custom validator failed: " + (customResult.Error ?? "unknown"));
             return customResult;
         }
 
@@ -269,18 +267,18 @@ internal class TokenValidator : ITokenValidator
     }
 
     private async Task<TokenValidationResult> ValidateJwtAsync(string jwtString,
-        IEnumerable<SecurityKeyInfo> validationKeys, Ct ct, bool validateLifetime = true, string audience = null)
+        IEnumerable<SecurityKeyInfo> validationKeys, Ct ct, bool validateLifetime = true, string? audience = null)
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("TokenValidator.ValidateJwt");
 
-        var handler = new JsonWebTokenHandler();
+        var handler = new NonCachedJsonWebTokenHandler();
 
         var parameters = new TokenValidationParameters
         {
-            ValidIssuer = await _issuerNameService.GetCurrentAsync(ct),
+            ValidIssuer = await issuerNameService.GetCurrentAsync(ct),
             IssuerSigningKeys = validationKeys.Select(k => k.Key),
             ValidateLifetime = validateLifetime,
-            ClockSkew = _options.JwtValidationClockSkew
+            ClockSkew = options.JwtValidationClockSkew
         };
 
         if (audience.IsPresent())
@@ -294,9 +292,9 @@ internal class TokenValidator : ITokenValidator
 #pragma warning restore CA5404
 
             // if no audience is specified, we make at least sure that it is an access token
-            if (_options.AccessTokenJwtType.IsPresent())
+            if (options.AccessTokenJwtType.IsPresent())
             {
-                parameters.ValidTypes = new[] { _options.AccessTokenJwtType };
+                parameters.ValidTypes = new[] { options.AccessTokenJwtType };
             }
         }
 
@@ -305,14 +303,12 @@ internal class TokenValidator : ITokenValidator
         {
             if (result.Exception is SecurityTokenExpiredException expiredException)
             {
-                _logger.LogInformation(expiredException, "JWT token validation error: {exception}",
-                    expiredException.Message);
+                _logger.JWTTokenValidationErrorTokenValidator(expiredException, expiredException.Message);
                 return Invalid(OidcConstants.ProtectedResourceErrors.ExpiredToken);
             }
             else
             {
-                _logger.LogError(result.Exception, "JWT token validation error: {exception}",
-                    result.Exception.Message);
+                _logger.JWTTokenValidationErrorTokenValidator2(result.Exception, result.Exception.Message);
                 return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
             }
         }
@@ -327,14 +323,14 @@ internal class TokenValidator : ITokenValidator
         }
 
         // load the client that belongs to the client_id claim
-        Client client = null;
+        Client? client = null;
         var clientId = id.FindFirst(JwtClaimTypes.ClientId);
         if (clientId != null)
         {
-            client = await _clients.FindEnabledClientByIdAsync(clientId.Value, ct);
+            client = await clients.FindEnabledClientByIdAsync(clientId.Value, ct);
             if (client == null)
             {
-                LogError($"Client deleted or disabled: {clientId}");
+                LogInformation($"Client deleted or disabled: {clientId}");
                 return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
             }
         }
@@ -371,32 +367,32 @@ internal class TokenValidator : ITokenValidator
         using var activity = Tracing.BasicActivitySource.StartActivity("TokenValidator.ValidateReferenceAccessToken");
 
         _log.TokenHandle = tokenHandle;
-        var token = await _referenceTokenStore.GetReferenceTokenAsync(tokenHandle, ct);
+        var token = await referenceTokenStore.GetReferenceTokenAsync(tokenHandle, ct);
 
         if (token == null)
         {
-            LogError("Invalid reference token.");
+            LogInformation("Invalid reference token.");
             return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
         }
 
-        if (token.CreationTime.HasExceeded(token.Lifetime, _timeProvider.GetUtcNow().UtcDateTime))
+        if (token.CreationTime.HasExceeded(token.Lifetime, timeProvider.GetUtcNow().UtcDateTime))
         {
-            LogError("Token expired.");
+            LogInformation("Token expired.");
 
-            await _referenceTokenStore.RemoveReferenceTokenAsync(tokenHandle, ct);
+            await referenceTokenStore.RemoveReferenceTokenAsync(tokenHandle, ct);
             return Invalid(OidcConstants.ProtectedResourceErrors.ExpiredToken);
         }
 
         // load the client that is defined in the token
-        Client client = null;
+        Client? client = null;
         if (token.ClientId != null)
         {
-            client = await _clients.FindEnabledClientByIdAsync(token.ClientId, ct);
+            client = await clients.FindEnabledClientByIdAsync(token.ClientId, ct);
         }
 
         if (client == null)
         {
-            LogError($"Client deleted or disabled: {token.ClientId}");
+            LogInformation($"Client deleted or disabled: {token.ClientId}");
             return Invalid(OidcConstants.ProtectedResourceErrors.InvalidToken);
         }
 
@@ -444,7 +440,7 @@ internal class TokenValidator : ITokenValidator
         return claims;
     }
 
-    private string GetClientIdFromJwt(string token)
+    private string? GetClientIdFromJwt(string token)
     {
         try
         {
@@ -455,7 +451,7 @@ internal class TokenValidator : ITokenValidator
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Malformed JWT token: {exception}", ex.Message);
+            _logger.MalformedJWTToken(ex, ex.Message);
             return null;
         }
     }
@@ -466,7 +462,13 @@ internal class TokenValidator : ITokenValidator
         Error = error
     };
 
-    private void LogError(string message) => _logger.LogError("{Message}:{@logMessage}", message, _log);
+    private void LogInformation(string message) => _logger.LogMessageTokenValidator(message, _log);
 
-    private void LogSuccess() => _logger.LogDebug("Token validation success:{@logMessage}", _log);
+    private void LogSuccess() => _logger.TokenValidationSuccess(_log);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "JWT too long")]
+    private partial void LogJwtTooLong();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "token handle too long")]
+    private partial void LogTokenHandleTooLong();
 }

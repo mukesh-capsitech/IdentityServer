@@ -57,7 +57,8 @@ public class IdentityServerOptions
     /// <remarks>
     /// Defaults to <c>at+jwt</c> as specified by
     /// <see href="https://datatracker.ietf.org/doc/html/rfc9068">RFC 9068</see>.
-    /// Set to <c>null</c> or an empty string to omit the <c>typ</c> header entirely.
+    /// When set to <c>null</c>, an empty string, or whitespace, IdentityServer does not specify a
+    /// <c>typ</c> value, and the JWT handler writes <c>JWT</c>.
     /// </remarks>
     public string AccessTokenJwtType { get; set; } = "at+jwt";
 
@@ -69,6 +70,21 @@ public class IdentityServerOptions
     /// <see href="https://openid.net/specs/openid-connect-backchannel-1_0.html#logouttoken">OpenID Connect Back-Channel Logout 1.0</see> specification.
     /// </remarks>
     public string LogoutTokenJwtType { get; set; } = "logout+jwt";
+
+    /// <summary>
+    /// Gets or sets the JWT <c>typ</c> header values accepted for an <c>id_token_hint</c> at the
+    /// end session endpoint.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to a collection containing only <c>JWT</c>, the value that IdentityServer writes
+    /// to identity tokens it issues. A token with no <c>typ</c> header is always accepted. The
+    /// values IdentityServer uses for other kinds of tokens (<see cref="AccessTokenJwtType"/>,
+    /// <see cref="LogoutTokenJwtType"/>, and the token-introspection response type) are never
+    /// accepted as an identity token hint, even if they are listed here. The generic <c>JWT</c>
+    /// value is the exception: it stays accepted when listed here, even if
+    /// <see cref="AccessTokenJwtType"/> or <see cref="LogoutTokenJwtType"/> is set to it.
+    /// </remarks>
+    public ICollection<string> IdentityTokenJwtTypes { get; set; } = new HashSet<string> { "JWT" };
 
     /// <summary>
     /// Gets or sets a value indicating whether a static <c>aud</c> claim in all access tokens with the format <c>{issuer}/resources</c> is emitted.
@@ -242,6 +258,19 @@ public class IdentityServerOptions
     public ServerSideSessionOptions ServerSideSessions { get; set; } = new ServerSideSessionOptions();
 
     /// <summary>
+    /// Gets or sets the settings for the background job that periodically purges expired
+    /// entities from the storage layer.
+    /// </summary>
+    public StoragePurgeOptions StoragePurge { get; set; } = new StoragePurgeOptions();
+
+    /// <summary>
+    /// Gets or sets the settings for the background service that periodically processes outbox
+    /// events and dispatches them to registered handlers (e.g., back-channel logout for
+    /// expired sessions).
+    /// </summary>
+    public OutboxProcessorOptions OutboxProcessor { get; set; } = new OutboxProcessorOptions();
+
+    /// <summary>
     /// Gets or sets the Pushed Authorization Request (PAR) settings, including whether PAR is globally required.
     /// </summary>
     public PushedAuthorizationOptions PushedAuthorization { get; set; } = new PushedAuthorizationOptions();
@@ -258,27 +287,64 @@ public class IdentityServerOptions
     public TimeSpan JwtValidationClockSkew { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// Gets or sets a value indicating whether strict audience validation is enforced for
-    /// <c>private_key_jwt</c> client assertions.
+    /// Gets or sets a value indicating whether strict audience and <c>typ</c> header validation is
+    /// enforced for <c>private_key_jwt</c> client assertions.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// When <see langword="true"/>, the audience (<c>aud</c>) claim must be the issuer identifier
-    /// as the sole value (per draft-ietf-oauth-rfc7523bis), and the <c>typ</c> header must be
-    /// <c>client-authentication+jwt</c>.
+    /// <see href="https://www.rfc-editor.org/rfc/rfc10070.html">RFC 10070</see> (JWT client
+    /// authentication) requires the audience (<c>aud</c>) of a client assertion to identify the
+    /// authorization server's issuer identifier as the sole audience value. It also recommends
+    /// (SHOULD) that clients send <c>typ: client-authentication+jwt</c>, and that authorization
+    /// servers do not (NOT RECOMMENDED) reject an assertion solely because the <c>typ</c> header is
+    /// missing.
     /// </para>
     /// <para>
-    /// When <see langword="false"/>, legacy audience values (token endpoint URL, CIBA endpoint, PAR
-    /// endpoint) are accepted, and the <c>typ</c> header is not required. However, if a token
-    /// includes <c>typ: client-authentication+jwt</c>, strict validation is still applied for that
-    /// token regardless of this setting.
+    /// When <see langword="true"/>, IdentityServer requires the <c>aud</c> claim to be the issuer
+    /// identifier, either as a single string or a single-element array (a trailing slash difference
+    /// is tolerated), and requires the <c>typ</c> header to be <c>client-authentication+jwt</c>.
+    /// Requiring <c>typ</c> is stricter than RFC 10070, so assertions without it are rejected.
+    /// Enabling this setting does not by itself make IdentityServer fully compliant with RFC 10070.
     /// </para>
     /// <para>
-    /// Defaults to <see langword="false"/>. Set to <see langword="true"/> to enforce strict
-    /// validation per draft-ietf-oauth-rfc7523bis.
+    /// When <see langword="false"/> (the default), legacy audience values (the issuer identifier or
+    /// the token, CIBA, or PAR endpoint URLs) are accepted, an audience array may contain multiple
+    /// values, and the <c>typ</c> header is not required. However, if an assertion includes
+    /// <c>typ: client-authentication+jwt</c>, strict validation is applied to that assertion
+    /// regardless of this setting.
     /// </para>
     /// </remarks>
     public bool StrictClientAssertionAudienceValidation { get; set; }
+
+    /// <summary>
+    /// Gets or sets the maximum lifetime, in seconds, for <c>private_key_jwt</c> client
+    /// assertions and for API resource assertions authenticating at the introspection
+    /// endpoint.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The value is in seconds. The default is <see langword="null"/>, which means no limit.
+    /// </para>
+    /// <para>
+    /// When set, an assertion is rejected with <c>invalid_client</c> when its <c>exp</c> claim
+    /// is more than this many seconds after the server's current time. <see
+    /// cref="JwtValidationClockSkew"/> is not added to this check, and the <c>iat</c> and
+    /// <c>nbf</c> claims are not used.
+    /// </para>
+    /// <para>
+    /// <see cref="Client.MaxPrivateKeyJwtLifetime"/> overrides this value for a specific
+    /// client, in both directions (it can be tighter or looser than the global value).
+    /// </para>
+    /// <para>
+    /// A value less than or equal to 0 is invalid and causes IdentityServer's options to throw
+    /// when they are first resolved.
+    /// </para>
+    /// <para>
+    /// See <see href="https://www.rfc-editor.org/rfc/rfc7523.html#section-3">RFC 7523 §3, item
+    /// 4</see>.
+    /// </para>
+    /// </remarks>
+    public int? MaxPrivateKeyJwtLifetime { get; set; }
 
     /// <summary>
     /// <para>

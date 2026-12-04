@@ -113,7 +113,7 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
     {
         using var activity = Tracing.BasicActivitySource.StartActivity("EndSessionRequestValidator.Validate");
 
-        Logger.LogDebug("Start end session request validation");
+        Logger.StartEndSessionRequestValidation();
 
         var validatedRequest = new ValidatedEndSessionRequest
         {
@@ -126,7 +126,7 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
             if (uilocales.Length > Options.InputLengthRestrictions.UiLocale)
             {
                 var log = new EndSessionRequestValidationLog(validatedRequest);
-                Logger.LogWarning("UI locale too long. It will be ignored:{@details}", log);
+                Logger.UILocaleTooLongItWillBeIgnored(log);
             }
             else
             {
@@ -149,6 +149,12 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
             if (tokenValidationResult.IsError)
             {
                 return Invalid("Error validating id token hint", validatedRequest);
+            }
+
+            var hintCheckFailure = IdentityTokenHintChecks.Validate(idTokenHint, tokenValidationResult, Options, Logger);
+            if (hintCheckFailure != null)
+            {
+                return Invalid(hintCheckFailure, validatedRequest);
             }
 
             validatedRequest.SetClient(tokenValidationResult.Client);
@@ -187,7 +193,7 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
                 }
                 else
                 {
-                    Logger.LogWarning("Invalid PostLogoutRedirectUri: {postLogoutRedirectUri}", redirectUri);
+                    Logger.InvalidPostLogoutRedirectUri(redirectUri);
                 }
             }
 
@@ -232,13 +238,11 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
         if (request != null)
         {
             var log = new EndSessionRequestValidationLog(request);
-            Logger.LogInformation("{Message}:{@details}", message, log);
+            Logger.LogMessageEndSessionRequestValidator(message, log);
         }
         else
         {
-#pragma warning disable CA2254 // Structured logging is not needed for this message
-            Logger.LogInformation(message);
-#pragma warning restore CA2254
+            Logger.EndSessionValidationFailureWithoutDetails(message);
         }
 
         return new EndSessionValidationResult
@@ -257,7 +261,7 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
     protected virtual void LogSuccess(ValidatedEndSessionRequest request)
     {
         var log = new EndSessionRequestValidationLog(request);
-        Logger.LogInformation("End session request validation success:{@details}", log);
+        Logger.EndSessionRequestValidationSuccess(log);
     }
 
     /// <summary>
@@ -278,12 +282,12 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
     /// in the token and the current session has a session ID, the two are compared. If no <c>sid</c>
     /// is present, or the current session has no session ID, the <c>sub</c> claim is compared
     /// against the authenticated user's subject ID as a fallback.
-    /// If neither claim is present, the hint is treated as valid.
+    /// If neither claim is present, the hint gives no basis for matching it to the signed-in user
+    /// and is rejected.
     /// <para>
-    /// <b>Security note</b>: Returning <see cref="EndSessionHintValidationResult.Valid"/> unconditionally
-    /// (i.e., accepting any id_token_hint regardless of sub/sid match) creates a cross-user logout
-    /// vector. An attacker holding any valid id_token_hint can silently log out other users when the
-    /// signout prompt is suppressed. Ensure custom overrides apply appropriate validation logic.
+    /// Overrides must still match the hint to the signed-in user. Returning
+    /// <see cref="EndSessionHintValidationResult.Valid"/> without comparing <c>sid</c> or <c>sub</c>
+    /// lets a hint issued for one user end another user's session without a sign-out prompt.
     /// </para>
     /// </remarks>
     protected virtual Task<EndSessionHintValidationResult> ValidateIdTokenHintAsync(
@@ -314,9 +318,11 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
                 return Task.FromResult(EndSessionHintValidationResult.Invalid(
                     "Current user does not match identity token"));
             }
+            return Task.FromResult(EndSessionHintValidationResult.Valid());
         }
 
-        return Task.FromResult(EndSessionHintValidationResult.Valid());
+        return Task.FromResult(EndSessionHintValidationResult.Invalid(
+            "id_token_hint has no sub or sid claim"));
     }
 
     /// <inheritdoc />
@@ -341,18 +347,14 @@ public class EndSessionRequestValidator : IEndSessionRequestValidator
             // SingleLogoutCallbackEndpoint can determine success/partial based on responses.
             if (endSessionMessage.Data.SamlLogoutId == null && notificationResult.Messages.Count > 0)
             {
-                Logger.LogWarning(
-                    "SAML front-channel logouts exist but SamlLogoutId is null. " +
-                    "SP logout response tracking will be unavailable for this session");
+                Logger.SamlLogoutIdMissing();
             }
 
             if (endSessionMessage.Data.SamlLogoutId != null)
             {
                 if (SamlLogoutSessionStore is null)
                 {
-                    Logger.LogError(
-                        "SAML logout session tracking was requested but ISamlLogoutSessionStore is not registered. " +
-                        "Ensure SAML support is configured via AddSaml().");
+                    Logger.SamlLogoutSessionStoreNotRegistered();
                     result.IsError = true;
                     result.Error = "SAML logout session store not configured";
                     return result;

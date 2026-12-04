@@ -60,6 +60,7 @@ internal sealed class SamlConfigureOptions : ConfigureAuthenticationOptions<Saml
         // Set the SP module path to the dynamic provider path prefix + /Saml2
         // so the handler intercepts paths like /federation/{scheme}/Saml2/Acs
         options.SPOptions.ModulePath = context.PathPrefix + "/Saml2";
+        options.SPOptions.TimeProvider = _timeProvider;
 
         // Set SP entity ID: customer override > provider config > IdentityServer issuer
         var entityId = publicOptions?.SpEntityId
@@ -76,6 +77,54 @@ internal sealed class SamlConfigureOptions : ConfigureAuthenticationOptions<Saml
         // WantAssertionsSigned: customer override > provider config
         options.SPOptions.WantAssertionsSigned = publicOptions?.WantAssertionsSigned
             ?? provider.WantAssertionsSigned;
+
+        // AuthnRequestSigningBehavior: customer override > provider config
+        var effectiveBehavior = publicOptions?.AuthnRequestSigningBehavior ?? provider.AuthnRequestSigningBehavior;
+        options.SPOptions.AuthenticateRequestSigningBehavior = AuthnRequestSigningBehaviorMapper.Map(effectiveBehavior);
+        if (effectiveBehavior == AuthnRequestSigningBehavior.Always
+            && string.IsNullOrWhiteSpace(provider.SpSigningCertificateBase64))
+        {
+            throw new InvalidOperationException(
+                $"AuthnRequestSigningBehavior is set to Always for provider '{provider.Scheme}', but no SpSigningCertificateBase64 is configured.");
+        }
+
+        // IdpInitiatedCallbackUrl: customer override > provider config
+        var idpInitiatedCallbackUrl = publicOptions?.IdpInitiatedCallbackUrl
+            ?? provider.IdpInitiatedCallbackUrl;
+        if (!string.IsNullOrWhiteSpace(idpInitiatedCallbackUrl))
+        {
+            // Reject scheme-relative URLs (e.g., "//evil.example.com") which browsers
+            // treat as external redirects.
+            if (idpInitiatedCallbackUrl.StartsWith("//", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"IdpInitiatedCallbackUrl must not be a scheme-relative URL for provider '{provider.Scheme}'.");
+            }
+
+            var returnUri = new Uri(idpInitiatedCallbackUrl, UriKind.RelativeOrAbsolute);
+            if (returnUri.IsAbsoluteUri && returnUri.Scheme != "http" && returnUri.Scheme != "https")
+            {
+                throw new InvalidOperationException(
+                    $"IdpInitiatedCallbackUrl must use http or https scheme, but got '{returnUri.Scheme}' for provider '{provider.Scheme}'.");
+            }
+
+            options.SPOptions.IdpInitiatedCallbackUrl = returnUri;
+        }
+
+        // MaxRelayStateLength: customer override > provider config
+        var maxRelayStateLength = publicOptions?.MaxRelayStateLength
+            ?? provider.MaxRelayStateLength;
+        if (maxRelayStateLength < 0)
+        {
+            throw new InvalidOperationException(
+                $"MaxRelayStateLength must be non-negative for provider '{provider.Scheme}'.");
+        }
+        options.SPOptions.MaxRelayStateLength = maxRelayStateLength;
+
+        if (publicOptions?.MaxXmlNestingDepth is { } maxXmlNestingDepth)
+        {
+            options.SPOptions.MaxXmlNestingDepth = maxXmlNestingDepth;
+        }
 
         // Wire up the LogoutResponseCreated notification so the AuthenticationRequestHandlerWrapper
         // can intercept IdP-initiated logout and trigger federated sign-out for downstream clients.
@@ -118,7 +167,8 @@ internal sealed class SamlConfigureOptions : ConfigureAuthenticationOptions<Saml
         if (!string.IsNullOrWhiteSpace(provider.IdpEntityId))
         {
             _licenseValidator.ValidateSamlIdp(provider.IdpEntityId);
-            var idp = BuildIdentityProvider(provider, options.SPOptions, _timeProvider, outboundSigningAlgorithm);
+            var allowUnsolicited = publicOptions?.AllowUnsolicitedAuthnResponse ?? provider.AllowUnsolicitedAuthnResponse;
+            var idp = BuildIdentityProvider(provider, options.SPOptions, _timeProvider, outboundSigningAlgorithm, allowUnsolicited);
             options.IdentityProviders.Add(idp);
         }
     }
@@ -136,11 +186,11 @@ internal sealed class SamlConfigureOptions : ConfigureAuthenticationOptions<Saml
         return optionsFactory?.Create(scheme);
     }
 
-    private static SpIdentityProvider BuildIdentityProvider(SamlProvider provider, SPOptions spOptions, TimeProvider timeProvider, string? outboundSigningAlgorithm)
+    private static SpIdentityProvider BuildIdentityProvider(SamlProvider provider, SPOptions spOptions, TimeProvider timeProvider, string? outboundSigningAlgorithm, bool allowUnsolicited)
     {
         var idp = new SpIdentityProvider(new EntityId(provider.IdpEntityId!), spOptions, timeProvider)
         {
-            AllowUnsolicitedAuthnResponse = provider.AllowUnsolicitedAuthnResponse,
+            AllowUnsolicitedAuthnResponse = allowUnsolicited,
             WantAuthnRequestsSigned = false,
             DisableOutboundLogoutRequests = string.IsNullOrWhiteSpace(provider.SingleLogoutServiceUrl),
             OutboundSigningAlgorithm = outboundSigningAlgorithm,

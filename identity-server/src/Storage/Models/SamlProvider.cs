@@ -4,6 +4,8 @@
 
 #nullable enable
 
+using System.Globalization;
+
 namespace Duende.IdentityServer.Models;
 
 /// <summary>
@@ -113,6 +115,27 @@ public record SamlProvider : IdentityProvider
     }
 
     /// <summary>
+    /// The URL to redirect to after processing an unsolicited (IdP-initiated)
+    /// authentication response.
+    /// </summary>
+    public string? IdpInitiatedCallbackUrl
+    {
+        get => this["IdpInitiatedCallbackUrl"];
+        set => this["IdpInitiatedCallbackUrl"] = value;
+    }
+
+    /// <summary>
+    /// Maximum length (in bytes) of SAML RelayState that will be persisted
+    /// in authentication properties. Values exceeding this limit are silently
+    /// discarded. Defaults to 1024.
+    /// </summary>
+    public int MaxRelayStateLength
+    {
+        get => int.TryParse(this["MaxRelayStateLength"], out var v) ? v : 1024;
+        set => this["MaxRelayStateLength"] = value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// Whether assertions from the identity provider must be signed.
     /// Defaults to true.
     /// </summary>
@@ -130,5 +153,28 @@ public record SamlProvider : IdentityProvider
     {
         get => this["OutboundSigningAlgorithm"] ?? "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
         set => this["OutboundSigningAlgorithm"] = value;
+    }
+
+    /// <summary>
+    /// Controls whether outbound SAML AuthnRequest messages are signed.
+    /// Defaults to <see cref="AuthnRequestSigningBehavior.Never" />. When set to
+    /// <see cref="AuthnRequestSigningBehavior.Always" />, <see cref="SpSigningCertificateBase64" />
+    /// must be configured.
+    /// </summary>
+    public AuthnRequestSigningBehavior AuthnRequestSigningBehavior
+    {
+        get
+        {
+            var value = this["AuthnRequestSigningBehavior"];
+            if (!string.IsNullOrEmpty(value)
+                && Enum.TryParse<AuthnRequestSigningBehavior>(value, out var parsed)
+                && Enum.IsDefined(parsed))
+            {
+                return parsed;
+            }
+
+            return AuthnRequestSigningBehavior.Never;
+        }
+        set => this["AuthnRequestSigningBehavior"] = Enum.GetName(value);
     }
 }

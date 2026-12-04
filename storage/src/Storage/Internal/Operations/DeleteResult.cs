@@ -14,5 +14,11 @@ public enum DeleteResult
     /// <summary>
     /// The entity was deleted successfully.
     /// </summary>
-    Success
+    Success,
+
+    /// <summary>
+    /// The delete was refused because the entity is the right side of a <see cref="LinkDeleteBehavior.Restrict"/>
+    /// link that still exists.
+    /// </summary>
+    StillLinked
 }

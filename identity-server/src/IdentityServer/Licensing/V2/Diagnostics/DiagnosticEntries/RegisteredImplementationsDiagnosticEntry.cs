@@ -2,6 +2,7 @@
 // See LICENSE in the project root for license information.
 
 using System.Text.Json;
+using Duende.IdentityServer.Admin;
 using Duende.IdentityServer.Events;
 using Duende.IdentityServer.Hosting;
 using Duende.IdentityServer.Hosting.DynamicProviders;
@@ -38,11 +39,6 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
                 new (typeof(IEndpointResult), []),
                 new (typeof(IEndpointRouter), [typeof(EndpointRouter)]),
                 new (typeof(IHttpResponseWriter<>), []),
-            ]
-        },
-        {
-            "Infrastructure", [
-                new(typeof(IConcurrencyLock<>), [typeof(DefaultConcurrencyLock<>)]),
             ]
         },
         {
@@ -103,7 +99,10 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
                 new(typeof(IIdentityServerInteractionService), [typeof(DefaultIdentityServerInteractionService)]),
                 new(typeof(IIssuerNameService), [typeof(DefaultIssuerNameService)]),
                 new(typeof(IJwtRequestUriHttpClient), [typeof(DefaultJwtRequestUriHttpClient)]),
-                new(typeof(IKeyManager), [typeof(KeyManager)]),
+#pragma warning disable CS0618 // IConcurrencyLock<T> is obsolete but still tracked for registrations of the obsolete type
+                new(typeof(IConcurrencyLock<>), [typeof(DefaultConcurrencyLock<>)]),
+#pragma warning restore CS0618
+                new(typeof(IKeyManager), [typeof(DistributedKeyManager)]),
                 new(typeof(IKeyMaterialService), [typeof(DefaultKeyMaterialService)]),
                 new(typeof(ILogoutNotificationService), [typeof(LogoutNotificationService)]),
                 new(typeof(IPersistedGrantService), [typeof(DefaultPersistedGrantService)]),
@@ -116,6 +115,7 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
                 new(typeof(IServerUrls), [typeof(DefaultServerUrls)]),
                 new(typeof(ISessionCoordinationService), [typeof(DefaultSessionCoordinationService)]),
                 new(typeof(ISessionManagementService), []),
+                new(typeof(ISessionReplacementService), [typeof(DefaultSessionReplacementService)]),
                 new(typeof(ISigningKeyProtector), [typeof(DataProtectionKeyProtector)]),
                 new(typeof(ISigningKeyStoreCache), [typeof(InMemoryKeyStoreCache)]),
                 new(typeof(ITokenCreationService), [typeof(DefaultTokenCreationService)]),
@@ -128,7 +128,11 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
         },
         {
             "Stores", [
+                new (typeof(IApiResourceAdmin), []),
+                new (typeof(IApiScopeAdmin), []),
                 new(typeof(IAuthenticationContext), []),
+                new(typeof(IClientAdmin), []),
+                new(typeof(IIdentityProviderAdmin), []),
                 new(typeof(IConnectedApplication), []),
                 new(typeof(IConnectedApplicationStore), [typeof(ConnectedApplicationStore)]),
                 new(typeof(IAuthorizationCodeStore), [typeof(DefaultAuthorizationCodeStore)]),
@@ -138,6 +142,7 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
                 new(typeof(IDeviceFlowStore), []),
                 new(typeof(IIdentityProviderFactory), [typeof(DynamicIdentityProviderFactory)]),
                 new(typeof(IIdentityProviderStore), [typeof(NopIdentityProviderStore)]),
+                new(typeof(IIdentityResourceAdmin), []),
                 new(typeof(IMessageStore<>), [typeof(ProtectedDataMessageStore<>)]),
                 new(typeof(IPersistentGrantSerializer), [typeof(PersistentGrantSerializer)]),
                 new(typeof(IPersistedGrantStore), [typeof(InMemoryPersistedGrantStore)]),
@@ -145,6 +150,7 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
                 new(typeof(IReferenceTokenStore), [typeof(DefaultReferenceTokenStore)]),
                 new(typeof(IRefreshTokenStore), [typeof(DefaultRefreshTokenStore)]),
                 new(typeof(IResourceStore), [typeof(EmptyResourceStore)]),
+                new(typeof(ISamlServiceProviderAdmin), []),
                 new(typeof(ISamlServiceProviderStore), [typeof(EmptySamlServiceProviderStore)]),
                 new(typeof(IServerSideSessionsMarker), []),
                 new(typeof(IServerSideSessionStore),[]),
@@ -153,6 +159,9 @@ internal class RegisteredImplementationsDiagnosticEntry(ServiceCollectionAccesso
                 new(typeof(ISigningKeyStore), [typeof(FileSystemKeyStore)]),
                 new(typeof(IUserConsentStore), [typeof(DefaultUserConsentStore)]),
                 new(typeof(IValidationKeysStore), []),
+                new(typeof(Duende.IdentityServer.DataExtensions.ISchemaAdmin), [typeof(Duende.IdentityServer.DataExtensions.Internal.StorageSchemaAdmin)]),
+                new(typeof(Duende.IdentityServer.DataExtensions.ISchemaStore), [typeof(Duende.IdentityServer.DataExtensions.InMemorySchemaStore)]),
+                new(typeof(Duende.IdentityServer.DataExtensions.IReadOnlyAttributeSchema), []),
             ]
         },
         {

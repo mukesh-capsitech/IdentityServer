@@ -12,14 +12,18 @@ public class NewModel(ClientRepository repository) : PageModel
     [BindProperty]
     public CreateClientModel InputModel { get; set; } = default!;
 
+    [TempData]
     public bool Created { get; set; }
+
+    [TempData]
+    public string? CreatedClientId { get; set; }
 
     public void OnGet(string type) => InputModel = new CreateClientModel
     {
         Flow = type == "m2m" ? Flow.ClientCredentials : Flow.CodeFlowWithPkce
     };
 
-    public async Task<IActionResult> OnPostAsync()
+    public async Task<IActionResult> OnPostAsync(CancellationToken ct)
     {
         if (!ModelState.IsValid)
         {
@@ -57,6 +61,9 @@ public class NewModel(ClientRepository repository) : PageModel
         {
             await repository.CreateAsync(InputModel);
             Created = true;
+            CreatedClientId = InputModel.ClientId;
+
+            return RedirectToPage();
         }
         catch (ValidationException ex)
         {

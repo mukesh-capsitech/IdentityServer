@@ -3,6 +3,8 @@
 
 #nullable enable
 
+using Duende.IdentityServer.Models;
+
 namespace Duende.IdentityServer.Saml.Configuration;
 
 /// <summary>
@@ -86,6 +88,26 @@ public sealed class SamlServiceProviderOptions
     public bool AllowUnsolicitedAuthnResponse { get; set; }
 
     /// <summary>
+    /// The URL to redirect to after processing an unsolicited (IdP-initiated)
+    /// authentication response. Must be a valid relative URL or an absolute URL
+    /// with an http or https scheme.
+    /// </summary>
+    public string? IdpInitiatedCallbackUrl { get; set; }
+
+    /// <summary>
+    /// Maximum length (in bytes) of SAML RelayState that will be persisted
+    /// in authentication properties. Values exceeding this limit are silently
+    /// discarded to prevent cookie bloat. Defaults to 1024.
+    /// </summary>
+    public int MaxRelayStateLength { get; set; } = 1024;
+
+    /// <summary>
+    /// Maximum element nesting depth of an inbound SAML message. The root is depth 0;
+    /// text, comments and attributes do not add element depth. Defaults to 32.
+    /// </summary>
+    public int MaxXmlNestingDepth { get; set; } = 32;
+
+    /// <summary>
     /// Base64-encoded X.509 certificate (with private key, PKCS#12) used by the SP to sign
     /// outbound SAML messages (AuthnRequests, LogoutResponses). Required when the remote
     /// IdP expects signed requests or when single logout is used.
@@ -96,4 +118,12 @@ public sealed class SamlServiceProviderOptions
     /// Optional password for the PKCS#12 SP signing certificate.
     /// </summary>
     public string? SpSigningCertificatePassword { get; set; }
+
+    /// <summary>
+    /// Controls whether outbound AuthnRequests sent to the identity provider are signed.
+    /// Defaults to <see cref="AuthnRequestSigningBehavior.Never"/>. When set to
+    /// <see cref="AuthnRequestSigningBehavior.Always"/>, <see cref="SpSigningCertificateBase64"/>
+    /// must be configured.
+    /// </summary>
+    public AuthnRequestSigningBehavior AuthnRequestSigningBehavior { get; set; } = AuthnRequestSigningBehavior.Never;
 }

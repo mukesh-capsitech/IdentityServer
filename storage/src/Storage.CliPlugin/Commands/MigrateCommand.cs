@@ -13,11 +13,27 @@ internal static class MigrateCommand
     internal static Command Create()
     {
         var command = new Command("migrate", "Apply pending Duende Storage schema migrations.");
-        command.SetAction(async (_, ct) =>
+        var options = new StorageCommandOptions(command, "migrate");
+        var dryRunOption = new Option<bool>("--dry-run")
         {
-            Console.WriteLine("Storage migrate: not yet implemented.");
-            await Task.CompletedTask;
+            Description = "Show migration SQL without executing it.",
+        };
+
+        command.Add(dryRunOption);
+
+        command.SetAction(async (parseResult, ct) =>
+        {
+            var arguments = await options.ResolveAsync(parseResult);
+            if (arguments is null)
+            {
+                return 1;
+            }
+
+            return await MigrateHandler.RunAsync(
+                arguments.Value.Provider, arguments.Value.ConnectionString, arguments.Value.SchemaName,
+                parseResult.GetValue(dryRunOption), ct);
         });
+
         return command;
     }
 }

@@ -35,6 +35,17 @@ public class LoginEndpointTests : BffTestBase
         response.StatusCode.ShouldNotBe(HttpStatusCode.Unauthorized);
     }
 
+    [Fact]
+    public async Task login_fails_when_bff_middleware_runs_before_routing()
+    {
+        Bff.UseBffPlacement = UseBffPlacement.BeforeRouting;
+        await ConfigureBff(BffSetupType.V4Bff);
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Bff.BrowserClient.GetAsync(Bff.Url("/bff/login")));
+
+        ex.Message.ShouldContain("app.UseBff");
+    }
+
     [Theory]
     [MemberData(nameof(AllSetups))]
     public async Task when_unauthenticated_silent_login_should_return_isLoggedIn_false(BffSetupType setup)
@@ -280,5 +291,23 @@ public class LoginEndpointTests : BffTestBase
         Bff.BrowserClient.DefaultRequestHeaders.Add("Referer", "https://not_allowed.com");
         _ = await Bff.BrowserClient.GetAsync(Bff.Url("/bff/login?prompt=none"))
             .CheckHttpStatusCode(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task login_endpoint_rejects_returnUrl_when_custom_validator_rejects_it()
+    {
+        // A local return URL that the built-in LocalUrlReturnUrlValidator would accept, so a
+        // rejection can only come from the custom validator being invoked and honored.
+        var validator = new RecordingReturnUrlValidator(result: false);
+        Bff.OnConfigureBff += bff =>
+            bff.Services.AddSingleton<Duende.Bff.Endpoints.IReturnUrlValidator>(validator);
+        await ConfigureBff(BffSetupType.V4Bff);
+
+        var problem = await Bff.BrowserClient.GetAsync(Bff.Url("/bff/login") + "?returnUrl=/foo")
+            .ShouldBeProblem();
+
+        problem.Errors.ShouldContainKey(Constants.RequestParameters.ReturnUrl);
+        validator.WasCalled.ShouldBeTrue();
+        validator.ReturnUrl.ShouldBe(new Uri("/foo", UriKind.Relative));
     }
 }

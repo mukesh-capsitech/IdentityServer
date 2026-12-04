@@ -25,7 +25,7 @@ rootCommand.Subcommands.Add(pluginCommand);
 
 // plugin list
 var pluginListCommand = new Command("list", "List known plugins and their resolved versions.");
-pluginListCommand.SetAction(_ => PluginListHandler.Execute());
+pluginListCommand.SetAction((_, ct) => PluginListHandler.ExecuteAsync(ct));
 pluginCommand.Subcommands.Add(pluginListCommand);
 
 // plugin cache
@@ -60,7 +60,7 @@ if (requestedPlugin is not null)
 {
     // Eagerly load the real plugin command and register it in place of the stub
     var realCommand = await PluginPreloader.LoadPluginCommandAsync(
-        requestedPlugin, pluginPath, explicitVersion, CancellationToken.None);
+        requestedPlugin, pluginPath, explicitVersion, Ct.None);
     if (realCommand is not null)
     {
         rootCommand.Subcommands.Add(realCommand);

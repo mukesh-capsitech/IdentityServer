@@ -63,6 +63,23 @@ public class LogoutEndpointTests : BffTestBase
 
     [Theory]
     [MemberData(nameof(AllSetups))]
+    public async Task logout_endpoint_with_invalid_sid_should_not_return_session_id(BffSetupType setup)
+    {
+        await ConfigureBff(setup);
+        _ = await Bff.BrowserClient.Login();
+        var sid = await Bff.BrowserClient.GetSid();
+
+        var response = await Bff.BrowserClient.GetAsync(Bff.Url("/bff/logout?sid=wrong"));
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        body.ShouldNotContain(sid);
+
+        (await Bff.BrowserClient.GetIsUserLoggedInAsync()).ShouldBeTrue();
+    }
+
+    [Theory]
+    [MemberData(nameof(AllSetups))]
     public async Task logout_endpoint_for_authenticated_when_require_option_is_false_should_not_require_sid(
         BffSetupType setup)
     {
@@ -173,5 +190,25 @@ public class LogoutEndpointTests : BffTestBase
             .ShouldBeProblem();
 
         problem.Errors.ShouldContainKey(Constants.RequestParameters.ReturnUrl);
+    }
+
+    [Fact]
+    public async Task logout_endpoint_rejects_returnUrl_when_custom_validator_rejects_it()
+    {
+        // A local return URL that the built-in LocalUrlReturnUrlValidator would accept, so a
+        // rejection can only come from the custom validator being invoked and honored.
+        var validator = new RecordingReturnUrlValidator(result: false);
+        Bff.OnConfigureBff += bff =>
+            bff.Services.AddSingleton<Duende.Bff.Endpoints.IReturnUrlValidator>(validator);
+        await ConfigureBff(BffSetupType.V4Bff);
+
+        _ = await Bff.BrowserClient.Login();
+
+        var problem = await Bff.BrowserClient.Logout(returnUrl: new Uri("/foo", UriKind.Relative))
+            .ShouldBeProblem();
+
+        problem.Errors.ShouldContainKey(Constants.RequestParameters.ReturnUrl);
+        validator.WasCalled.ShouldBeTrue();
+        validator.ReturnUrl.ShouldBe(new Uri("/foo", UriKind.Relative));
     }
 }

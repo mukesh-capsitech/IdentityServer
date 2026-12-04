@@ -62,6 +62,9 @@ public static class StorageTelemetryConstants
         /// <summary>Microsoft SQL Server.</summary>
         public const string MsSql = "mssql";
 
+        /// <summary>Oracle.</summary>
+        public const string Oracle = "oracle";
+
         /// <summary>PostgreSQL.</summary>
         public const string PostgreSql = "postgresql";
 
@@ -101,6 +104,9 @@ public static class StorageTelemetryConstants
         /// <summary>Purge expired entities operation.</summary>
         public const string PurgeExpired = "purge_expired";
 
+        /// <summary>Purge pool operation.</summary>
+        public const string PurgePool = "purge_pool";
+
         /// <summary>Batch operation.</summary>
         public const string Batch = "batch";
 
@@ -118,6 +124,12 @@ public static class StorageTelemetryConstants
 
         /// <summary>Query links operation.</summary>
         public const string QueryLinks = "query_links";
+
+        /// <summary>Query links by anchor operation.</summary>
+        public const string QueryLinksByAnchor = "query_links_by_anchor";
+
+        /// <summary>Count links operation.</summary>
+        public const string CountLinks = "count_links";
 
         /// <summary>Count operation.</summary>
         public const string Count = "count";

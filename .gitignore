@@ -21,6 +21,10 @@
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/
+!docs/releases/
+!docs/releases/**
+!docs/product/releases/
+!docs/product/releases/**
 x64/
 x86/
 
@@ -212,6 +216,13 @@ FakesAssemblies/
 *.opt
 docs/_build/
 
+# Generated insight report pages (created by internal-site generate-insights
+# build target). Kept separate from docs/insights/data (tracked history) and
+# docs/insights/index.md (authored landing page) so regeneration can never
+# overwrite authored content.
+docs/insights/generated/
+
+
 # Visual Studio Code workspace options
 **/.vscode/settings.json
 
@@ -244,6 +255,8 @@ reports
 nul
 .weave
 progress.txt
+log.txt
+conformance-reports/
 
 # AdminStudio runtime data (secrets, user stores)
 faro-connections.json
@@ -251,3 +264,6 @@ adminstudio-data/
 
 # VS Code C# Dev Kit language service cache
 *.lscache
+
+# Local and CI output of the security audit (.github/security-audit)
+.security-audit/
